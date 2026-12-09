@@ -1,6 +1,7 @@
 import { music } from '../../audio/music';
 import { sfx } from '../../audio/sfx';
 import { h } from '../dom';
+import { enableKeyNav } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { formRow, segmented } from '../settingsForm';
 import { getPrefs, setPrefs, type ClientPrefs } from '../storage';
@@ -82,5 +83,9 @@ export const optionsScreen: Screen = (root: HTMLElement, nav: Nav) => {
     if (e.code === 'Escape') nav.go(menuScreen);
   };
   window.addEventListener('keydown', onKey);
-  return () => window.removeEventListener('keydown', onKey);
+  const stopNav = enableKeyNav(root);
+  return () => {
+    stopNav();
+    window.removeEventListener('keydown', onKey);
+  };
 };

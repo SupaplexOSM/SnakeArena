@@ -25,27 +25,6 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-/**
- * Pfeiltasten-Navigation zwischen Buttons (Arcade-Menü-Gefühl).
- * Gibt eine Aufräumfunktion zurück.
- */
-export function enableArrowNav(container: HTMLElement, selector = 'button:not(:disabled)'): () => void {
-  const onKey = (e: KeyboardEvent) => {
-    if (!['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'].includes(e.code)) return;
-    const active = document.activeElement;
-    if (active instanceof HTMLInputElement && active.type !== 'range') return;
-    const items = [...container.querySelectorAll<HTMLElement>(selector)];
-    if (items.length === 0) return;
-    e.preventDefault();
-    const idx = items.indexOf(active as HTMLElement);
-    const delta = e.code === 'ArrowUp' || e.code === 'KeyW' ? -1 : 1;
-    const next = idx < 0 ? 0 : (idx + delta + items.length) % items.length;
-    items[next]!.focus();
-  };
-  window.addEventListener('keydown', onKey);
-  return () => window.removeEventListener('keydown', onKey);
-}
-
 export function formatTime(ms: number): string {
   const total = Math.floor(ms / 1000);
   const m = Math.floor(total / 60);

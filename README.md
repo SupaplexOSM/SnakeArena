@@ -1,96 +1,119 @@
 # Snake Arena
 
-Retro-Arcade-Spiel im Blockade-/Light-Cycle-Stil: Schlangen hinterlassen eine wachsende Wand, wer zuletzt überlebt, gewinnt. Läuft komplett im Browser auf GitHub Pages. Den vollständigen Plan findest du in [PLAN.md](PLAN.md).
+Retro-Arcade-Spiel im Light-Cycle-Stil: Jede Schlange fährt ununterbrochen und hinterlässt eine Wand. Wer in eine Wand oder den Rand fährt, ist raus – wer am längsten überlebt, gewinnt. Dazu kommen Schüsse, Nitro, Extras und eine Arena, in der selbst geschriebene **Python-KIs** gegeneinander antreten.
 
-## Stand
+Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub Pages ausgeliefert – ohne eigenen Server.
 
-- Meilenstein 1: Engine-Kern (Bewegung, Kollisionen, Ergebnisse), lokales Spiel gegen vorläufige Trainings-Bots, Retro-Darstellung, Pages-Deployment.
-- Meilenstein 2: Projektile, Extras (Triple Shot, Schild, Heavy Shot), Sudden Death, Effekte und HUD.
-- Meilenstein 3: Python-KI-Schnittstelle (Pyodide im Browser, CPython für Turniere), Beispiel-KI **CursorShot** und Referenz-KIs, KI-Auswahl und Upload eigener KIs.
-- Meilenstein 4: Headless-Turniere per GitHub Action, Statistik und Replays auf dem Branch `stats`.
-- Nitro: kurzzeitig doppelte Geschwindigkeit mit nachladendem Speicher, für Menschen und KIs, inklusive Statistik.
-- Meilenstein 7: Feinschliff – Retro-Soundeffekte (leiser, je weiter von der Kamera entfernt) und eigens komponierte Chiptune-Musik für Menü („Neon Lobby“) und Spiel („Grid Runner“), alles live per Web Audio erzeugt; Optionen, Anleitung, stärkere Beispiel-KI CursorShot.
-- Meilenstein 6: Online-Multiplayer per WebRTC (Peer-to-Peer, ohne eigenen Server): Spiele eröffnen, offene Spiele finden, Lobby mit KI-Plätzen, Laufzeitbeitritt.
-- Meilenstein 5: KI-Arena (Turnier-Replays oder Live-Spiele im Browser) mit freier Kamera, Statistik-Ansicht mit Rangliste und Details pro KI.
+**▶ Spielen:** <https://supaplexosm.github.io/SnakeArena/>
 
-## Eigene KIs
+## Spielmodi
 
-Wie man eine KI schreibt, steht in [docs/KI-SCHNITTSTELLE.md](docs/KI-SCHNITTSTELLE.md). Mitgelieferte KIs liegen in [`ais/`](ais).
+- **Lokales Spiel:** du gegen KIs. Spielfeldgröße, Spielerzahl, Extras, Nitro, Sudden Death, durchlässige Ränder u. v. m. sind im Setup einstellbar.
+- **Multiplayer:** online mit anderen, direkt zwischen den Browsern per WebRTC. Freie Plätze lassen sich mit KIs füllen.
+- **KI-Arena:** Python-KIs spielen gegeneinander – entweder als Wiedergabe der globalen Turniere oder live im Browser berechnet.
+- **Statistik:** Ranglisten und Detailauswertungen pro KI bzw. Spieler, mit Replays der letzten Spiele.
 
-## Entwicklung
+## Spielregeln in Kürze
 
-```bash
-npm install
-npm run dev      # Entwicklungsserver
-npm test         # Tests (Engine, Python-API, Headless-Spiele mit allen KIs; benötigt python3)
-npm run bench    # Headless-Benchmark der KIs
-npm run build    # Produktions-Build nach dist/
-```
+- **Schießen** zerstört das erste Wandstück vor dir – auch noch im letzten Moment vor dem Aufprall. Danach muss die Kanone kurz nachladen.
+- **Nitro** verdoppelt kurz die Geschwindigkeit; der Speicher lädt sich langsam wieder auf.
+- **Extras** liegen eine Weile auf dem Feld:
+  - *Triple Shot* – jeder Schuss wird zur Salve aus drei Projektilen.
+  - *Schild* – durch Spuren hindurchfahren und sie dabei zerstören (Arena-Wände bleiben tödlich).
+  - *Heavy Shot* – Projektile sprengen auch die Nachbarfelder weg; ein direkter Kopftreffer ist tödlich.
+- **Sudden Death** (optional) schließt die Arena ab einer einstellbaren Zeit Ring für Ring.
 
 ## Steuerung
 
 | Taste | Aktion |
 |---|---|
 | Pfeiltasten / WASD | Lenken (absolute Richtung, keine 180°-Wende) |
-| Taste der aktuellen Fahrtrichtung | Nitro an/aus (doppelte Geschwindigkeit; Standard: bis zu 2,5 s, lädt in 12 s wieder auf – im Setup einstellbar) |
-| Taste der Gegenrichtung | Nitro aus (Abbiegen lässt Nitro an) |
+| Taste der aktuellen Fahrtrichtung | Nitro an/aus |
+| Taste der Gegenrichtung | Nitro aus |
 | Leertaste | Schießen |
-| N | Namen über den Köpfen an/aus |
-| M | Ton an/aus (Effekte und Musik) |
-| G / C | Glow- bzw. CRT-Effekt an/aus |
 | Maus | Ansicht ziehen und zoomen; Klick auf einen Kopf folgt dieser Schlange |
 | K / F | eigener Schlange folgen / ganzes Feld zeigen |
-| P | Pause |
-| ESC | Pause / Menü |
+| N · G · C · M | Namen · Glow · CRT-Filter · Ton an/aus |
+| P / ESC | Pause / Menü |
+
+Die Menüs lassen sich vollständig per Tastatur bedienen.
+
+## Eigene KI schreiben
+
+Eine KI ist eine einzelne Python-Datei, die in jedem Tick den Spielzustand bekommt und mit Lenken, Schießen und Nitro antwortet:
+
+```python
+from snake_arena import Action, Bot, STRAIGHT, TURN_LEFT, TURN_RIGHT
+
+class MeineKI(Bot):
+    name = "MeineKI"
+
+    def on_tick(self, state):
+        for turn in (STRAIGHT, TURN_LEFT, TURN_RIGHT):
+            if state.can_enter(*state.me.next_head(turn)):
+                return Action(turn)
+        return Action(STRAIGHT, shoot=True)
+```
+
+- **Ausprobieren:** im Spiel unter *Lokales Spiel → Eigene KI → .py laden*. Die Datei bleibt nur in deinem Browser.
+- **Am Turnier teilnehmen:** die Datei per Pull Request in den Ordner [`ais/`](ais) legen.
+
+Die vollständige API-Beschreibung steht in [docs/KI-SCHNITTSTELLE.md](docs/KI-SCHNITTSTELLE.md).
+
+### Mitgelieferte KIs
+
+| KI | Kurz |
+|---|---|
+| [**Claudopus**](ais/claudopus.py) | Die starke Referenz-KI – der Maßstab für eigene KIs. |
+| [**FirstShot**](ais/firstshot.py) | Die erste Beispiel-KI: Raum- und Gebietsbewertung, schießt sich durch Wände. |
+| [**Hugger**](ais/hugger.py) | Fährt platzsparend an Wänden entlang, schießt nie. |
+| [**Wanderer**](ais/wanderer.py) | Fährt meist geradeaus, biegt zufällig ab, meidet Sackgassen. |
+
+**So spielt Claudopus:**
+
+- **Kampfphase:** Solange Gegner den eigenen Bereich erreichen können, bewertet Claudopus jede Option (links, geradeaus, rechts, jeweils mit und ohne Nitro) vor allem danach, wie viele Felder es vor allen Gegnern erreicht (Voronoi-Gebiet). Dazu kommen der verbleibende Raum, Kopf-an-Kopf-Gefahren, Heavy-Projektile, Sudden Death und erreichbare Extras.
+- **Endspiel:** Ist Claudopus von allen abgeschnitten, plant es einen möglichst langen Weg durch den eigenen Bereich: zuerst gierig an den Wänden entlang, dann werden Schritt für Schritt Umwege eingefügt. So füllt es den Bereich fast vollständig aus.
+- **Schießen als Werkzeug:** Spuren sind nur ein Feld dick. Liegt dahinter mehr Platz, biegt Claudopus ab, schießt ein Loch und fährt hindurch. Im Endspiel plant es den besten Ausstiegspunkt: erst den eigenen Bereich ausfahren, dann ausbrechen.
+
+Claudopus wurde von Claude (Modell Opus 5.5) entwickelt. Die Gewichte wurden in vielen tausend Headless-Spielen abgestimmt. Gegen FirstShot gewinnt Claudopus rund 80 % der Duelle und erreicht in gemischten Turnieren eine Platzquote von etwa 90 %. Dabei braucht es im Schnitt nur wenige Millisekunden pro Zug.
 
 ## KI-Turniere
 
-`.github/workflows/tournament.yml` spielt 30 Minuten lang Spiele aller KIs aus `ais/` gegeneinander, 4 parallel (ein GitHub-Runner hat 4 Kerne). Ein Lauf startet:
-
-- **automatisch alle 6 Stunden**,
-- **automatisch nach jedem Push auf `main`, der etwas in `ais/` ändert** (neue oder überarbeitete KI),
-- **manuell** unter *Actions → KI-Turnier → Run workflow* (Dauer und Parallelität wählbar) oder per GitHub CLI:
-
-  ```bash
-  gh workflow run tournament.yml -f minutes=30 -f workers=4
-  ```
-
-Läuft bereits ein Turnier, wartet der neue Lauf, bis es fertig ist. Die Ergebnisse landen auf dem Branch `stats` (immer genau ein Commit, damit das Repo nicht wächst) und werden danach mit der Seite veröffentlicht:
-
-| Datei | Inhalt |
-|---|---|
-| `aggregate.json` | Rangliste und Kennzahlen pro KI über alle Spiele |
-| `recent.json` | die letzten 300 Spiele im Detail |
-| `replays/` | die letzten 300 Spiele zum Abspielen (Seed + Aktionen) |
-| `runs.json` | Übersicht der letzten Turnierläufe |
-
-Lokal ausprobieren (schreibt nach `public/data/`, das der Dev-Server ausliefert):
+Eine GitHub Action ([`tournament.yml`](.github/workflows/tournament.yml)) lässt alle KIs aus `ais/` regelmäßig headless gegeneinander antreten – alle 6 Stunden, nach jeder Änderung in `ais/` auf `main` und auf Wunsch manuell:
 
 ```bash
-npm run tournament -- --games 50
-npm run tournament -- --minutes 5 --workers 4
+gh workflow run tournament.yml -f minutes=30 -f workers=4
 ```
 
-## Deployment
+Die Ergebnisse (Rangliste, letzte Spiele, Replays) landen auf dem Branch `stats` und werden anschließend mit der Seite veröffentlicht. Der Branch besteht immer aus genau einem Commit, damit das Repository nicht wächst.
 
-Bei jedem Push auf `main` baut `.github/workflows/deploy.yml` das Spiel und veröffentlicht es auf GitHub Pages. Einmalig im Repo unter *Settings → Pages → Source* „GitHub Actions“ auswählen.
+## Entwicklung
 
-## Multiplayer
+Voraussetzungen: Node.js 22 und Python 3 (für Tests und Turniere).
 
-Unter *Multiplayer* eröffnet man ein Spiel oder tritt einem offenen Spiel bei. Der Host stellt in der Lobby die Spielparameter ein (inkl. maximaler Spielerzahl und ob man auch ins laufende Spiel einsteigen darf), füllt freie Plätze mit KIs und startet.
+```bash
+npm install
+npm run dev          # Entwicklungsserver
+npm test             # Tests (Engine, Python-API, Headless-Spiele mit allen KIs)
+npm run build        # Produktions-Build nach dist/
+npm run bench        # kurzer Headless-Benchmark der KIs
+npm run tournament -- --games 50   # lokales Turnier, schreibt nach public/data/
+```
 
-- **Verbindung:** direkt zwischen den Browsern per WebRTC ([Trystero](https://github.com/dmotz/trystero)). Für den Verbindungsaufbau und die Liste offener Spiele werden öffentliche Nostr-Relays genutzt; dabei werden Spielname und Spielernamen übertragen, die Spieldaten selbst laufen direkt zwischen den Teilnehmern.
-- **Ablauf:** Der Host berechnet das Spiel (auch die KIs) und schickt pro Tick nur die Aktionen aller Schlangen. Alle anderen rechnen mit derselben Engine exakt mit; eine Prüfsumme deckt Abweichungen auf, dann gibt es einen vollständigen Zustand.
-- Wer geht, scheidet aus. Verlässt der Host das Spiel, endet es für alle. Spät Beitretende bekommen 2 s Schutzschild.
+Mit `?debug` an der URL zeigt das Spiel die Zeichenzeit pro Frame, die Tasten 1–3 geben dem eigenen Spieler ein Extra, und der Spielzustand ist in der Konsole als `window.__snakeArena` erreichbar.
 
-## KI-Arena und Statistik
+### Technik
 
-- **KI-Arena:** *Global* spielt die Replays der Turniere ab, *Lokal* berechnet Spiele live im Browser (Spielerzahl per Doppel-Regler, optional nur verschiedene KIs). Ziehen verschiebt die Ansicht, Mausrad oder +/− zoomt, ein Klick auf einen Kopf (oder ein Feld daneben) folgt der Schlange, Doppelklick oder F zeigt das ganze Feld. Tempo 1×–8×.
-- **Statistik:** Rangliste nach Ø Sieg-%. Ein Klick auf eine KI zeigt Spiele, Siege, Platzierungen nach Spielerzahl, Ø Überlebensdauer (absolut und relativ zur Spiellänge), das Histogramm der Sieg-Prozentwerte, Todesursachen, Schüsse/Kills/Extras pro Spiel, die Bilanz gegen andere KIs, den Tagesverlauf und die letzten Spiele (mit „Ansehen“ für Replays). Lokale Statistiken lassen sich exportieren, importieren und zurücksetzen.
+- **TypeScript + Vite**, Darstellung mit Canvas 2D, Tests mit Vitest.
+- **Deterministische Engine** (`src/engine/`), die identisch im Browser und in Node läuft – Grundlage für Replays, Multiplayer und Turniere.
+- **Python-KIs** laufen im Browser über [Pyodide](https://pyodide.org) in einem Web Worker, in den Turnieren als normale CPython-Prozesse – mit demselben `snake_arena`-Modul ([`python/`](python)).
+- **Multiplayer** über [Trystero](https://github.com/dmotz/trystero): Der Host berechnet das Spiel und verschickt pro Tick nur die Aktionen; alle anderen rechnen mit derselben Engine mit, eine Prüfsumme deckt Abweichungen auf. Für Verbindungsaufbau und Spieleliste werden öffentliche Nostr-Relays genutzt (dabei werden Spiel- und Spielernamen übertragen).
+- **Sound und Musik** werden live per Web Audio erzeugt – Chiptune-Stücke, die generativ arrangiert werden und der Spannung des Spiels folgen.
+- **Lokale Statistik** und Spielerprofile bleiben im Browser und lassen sich exportieren und importieren.
 
-## Debug-Modus
+### Deployment
 
-Mit `?debug` an der URL zeigt die Spielansicht die Zeichenzeit pro Frame. Die Tasten 1–3 geben dem eigenen Spieler ein Extra (Triple, Schild, Heavy), und der Spielzustand ist in der Browser-Konsole als `window.__snakeArena` erreichbar.
+Jeder Push auf `main` baut das Spiel über [`deploy.yml`](.github/workflows/deploy.yml), führt die Tests aus und veröffentlicht es auf GitHub Pages (einmalig unter *Settings → Pages → Source* „GitHub Actions“ wählen).
 
 ## Lizenz
 

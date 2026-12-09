@@ -18,7 +18,8 @@ export interface Placement {
  *
  * Die zuerst ausgeschiedene Schlange bekommt 0 %, die letzte Überlebende 100 %,
  * dazwischen linear (Position i von n => i/(n-1)). Scheiden mehrere im selben Tick aus,
- * erhalten sie den Mittelwert ihrer Positionen. Sortierung: beste zuerst.
+ * erhalten sie den Mittelwert ihrer Positionen. Wer allein spielt, kann nicht gewinnen: 0 %.
+ * Sortierung: beste zuerst.
  */
 export function computeResults(state: GameState): Placement[] {
   const n = state.snakes.length;
@@ -34,7 +35,7 @@ export function computeResults(state: GameState): Placement[] {
     let end = pos;
     while (end + 1 < n && order[end + 1]!.deathTick === key) end++;
     const avgPos = (pos + end) / 2;
-    const winPercent = n > 1 ? (avgPos / (n - 1)) * 100 : 100;
+    const winPercent = n > 1 ? (avgPos / (n - 1)) * 100 : 0;
     const rank = n - end; // Anzahl Schlangen, die mindestens so gut sind
     for (let i = pos; i <= end; i++) {
       const s = order[i]!;

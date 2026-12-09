@@ -8,7 +8,7 @@ Zwei Betriebsarten mit identischem Verhalten:
 * **CPython (Turniere):** ``python runner.py`` liest pro Zeile ein JSON-Kommando von stdin
   und schreibt pro Zeile eine JSON-Antwort nach stdout::
 
-      {"cmd": "load", "handle": 0, "source": "...", "name": "cursorshot"}
+      {"cmd": "load", "handle": 0, "source": "...", "name": "claudopus"}
       {"cmd": "start", "handle": 0, "me": 2, "info": {...}}
       {"cmd": "tick", "state": {...}, "handles": [0, 1], "time_limit_ms": 50}
       {"cmd": "end", "handle": 0, "result": {...}}

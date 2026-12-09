@@ -201,7 +201,7 @@ export interface DivergingDatum {
  * (rot) = weniger, gemessen relativ zum Vergleichswert (doppelt so viel = ganz rechts, null =
  * ganz links). So sind seltene und häufige Kennzahlen gleich gut lesbar.
  */
-export function divergingBarList(data: DivergingDatum[], title: string, note: string): HTMLElement {
+export function divergingBarList(data: DivergingDatum[], title: string, note?: string): HTMLElement {
   return h(
     'figure',
     { class: 'chart-wrap' },
@@ -233,6 +233,6 @@ export function divergingBarList(data: DivergingDatum[], title: string, note: st
         return row;
       }),
     ),
-    h('p', { class: 'chart-note' }, note),
+    note ? h('p', { class: 'chart-note' }, note) : null,
   );
 }

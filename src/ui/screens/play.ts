@@ -11,6 +11,9 @@ import {
   type PlayerInit,
 } from '../../engine';
 import { KeyboardInput } from '../../game/input';
+import { recordLocalGame } from '../../stats/localStore';
+import { getActiveProfile, profileStatsId } from '../../stats/profiles';
+import { buildRecord, gameId } from '../../stats/record';
 import { TickClock } from '../../game/tickClock';
 import { CAUSE_TEXT, GameView } from '../gameView';
 import type { Nav, Screen } from '../nav';
@@ -28,7 +31,7 @@ type Phase = 'loading' | 'countdown' | 'running' | 'paused' | 'over';
 export const COUNTDOWN_MS = 3000;
 
 export const PLAY_HELP =
-  'Pfeile/WASD lenken · Fahrtrichtung erneut: Nitro an/aus, Gegenrichtung: aus · Leertaste schießen · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · K eigene Schlange · F Übersicht · N Namen · M Ton';
+  'Pfeile/WASD lenken · Fahrtrichtung erneut: Nitro an/aus, Gegenrichtung: aus · Leertaste schießen · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · K eigene Schlange/Übersicht · F Übersicht · N Namen · M Ton';
 
 /** Lokales Spiel: ein Mensch (Tastatur) plus KIs. */
 export function playScreen(opts: PlayOptions): Screen {
@@ -46,6 +49,8 @@ export function playScreen(opts: PlayOptions): Screen {
     let phase: Phase = 'loading';
     let phaseStart = 0;
     let humanDeadShown = false;
+    /** Ist das aktuelle Spiel schon in der Statistik? */
+    let recorded = true;
     if (debug) {
       // Spielzustand für die Browser-Konsole
       Object.defineProperty(window, '__snakeArena', { configurable: true, get: () => state });
@@ -53,15 +58,34 @@ export function playScreen(opts: PlayOptions): Screen {
       Object.defineProperty(window, '__arenaCamera', { configurable: true, get: () => view.camera });
     }
 
+    /**
+     * Spiel in die lokale Statistik übernehmen: am Spielende oder beim Abbruch nach dem eigenen
+     * Ausscheiden (dann ist das eigene Ergebnis schon endgültig; Überlebende werden nicht gewertet).
+     */
+    function finishAndRecord() {
+      const d = driver;
+      driver = null;
+      const done = d ? d.finish(state) : Promise.resolve(new Map());
+      if (recorded || !state || state.tick === 0) return;
+      if (state.status !== 'over' && state.snakes[opts.humanId]!.alive) return;
+      recorded = true;
+      const profile = getActiveProfile();
+      const humans = new Map<number, string>();
+      if (profile && state.snakes[opts.humanId]!.name === profile.name) humans.set(opts.humanId, profileStatsId(profile.name));
+      const snapshot = state;
+      const time = new Date().toISOString();
+      void done.then((bots) => recordLocalGame(buildRecord(gameId(snapshot.seed), time, snapshot, bots, new Map(), humans)));
+    }
+
     async function newGame() {
       const token = ++gameToken;
       clock?.stop();
-      if (driver) void driver.finish(state);
-      driver = null;
+      finishAndRecord();
       state = createGame(opts.config, opts.players, randomSeed());
       input = new KeyboardInput(() => state.snakes[opts.humanId]!.dir);
       phase = 'loading';
       humanDeadShown = false;
+      recorded = false;
       view.setGame(state, opts.humanId);
       view.setCountdown('Lade KIs …', true);
 
@@ -122,7 +146,7 @@ export function playScreen(opts: PlayOptions): Screen {
     function showGameOver() {
       phase = 'over';
       clock?.stop();
-      if (driver) void driver.finish(state);
+      finishAndRecord();
       view.showResults([
         { label: 'Einstellungen', onClick: () => opts.onExit() },
         { label: 'Menü', onClick: () => nav.go(menuScreen) },
@@ -193,7 +217,7 @@ export function playScreen(opts: PlayOptions): Screen {
       closed = true;
       gameToken++;
       clock?.stop();
-      if (driver) void driver.finish(state);
+      finishAndRecord();
       view.dispose();
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onVisibility);

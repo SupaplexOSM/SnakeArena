@@ -2,6 +2,7 @@ import type { ExtraType } from '../../engine';
 import { EXTRA_COLORS } from '../../render/fx';
 import { drawExtraIcon } from '../../render/renderer';
 import { h } from '../dom';
+import { enableKeyNav } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { menuScreen } from './menu';
 
@@ -15,9 +16,12 @@ function icon(type: ExtraType): HTMLCanvasElement {
   return canvas;
 }
 
+/** Doku zur KI-Schnittstelle (im Repository auf GitHub). */
+const KI_DOCS_URL = 'https://github.com/SupaplexOSM/SnakeArena/blob/main/docs/KI-SCHNITTSTELLE.md';
+
 const keyRow = (keys: string, what: string) => h('tr', {}, h('td', { class: 'help-key' }, keys), h('td', {}, what));
 
-/** Anleitung: Ziel, Steuerung, Schießen, Nitro, Extras, Sudden Death, Modi. */
+/** Anleitung: Ziel, Steuerung, Schießen, Nitro, Extras, Sudden Death, Modi, eigene KI. */
 export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
   const extra = (type: ExtraType, name: string, text: string) =>
     h('div', { class: 'help-extra' }, icon(type), h('div', {}, h('strong', { style: { color: EXTRA_COLORS[type] } }, name), h('p', {}, text)));
@@ -60,9 +64,11 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
                 keyRow('Leertaste', 'Schießen'),
                 keyRow('Maus ziehen / Rad', 'Ansicht verschieben / zoomen'),
                 keyRow('Klick auf einen Kopf', 'Kamera folgt dieser Schlange'),
-                keyRow('K / F', 'Eigener Schlange folgen / ganzes Feld'),
+                keyRow('K', 'Eigener Schlange folgen / zurück zum ganzen Feld'),
+                keyRow('F / Doppelklick', 'Ganzes Feld zeigen'),
                 keyRow('N · G · C · M', 'Namen · Glow · CRT-Filter · Ton'),
                 keyRow('P / ESC', 'Pause / Menü (Einzelspiel)'),
+                keyRow('Menüs: Pfeile / Enter', 'Element wählen / bestätigen (Leertaste löst keine Buttons aus)'),
               ),
             ),
           ),
@@ -101,7 +107,22 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
             'section',
             {},
             h('h3', { class: 'mp-heading' }, 'Spielmodi'),
-            h('p', {}, 'Lokales Spiel: du gegen KIs. Multiplayer: mit anderen online, freie Plätze mit KIs. KI-Arena: Python-KIs spielen gegeneinander – eigene KIs kannst du hochladen (siehe docs/KI-SCHNITTSTELLE.md im Repository).'),
+            h('p', {}, 'Lokales Spiel: du gegen KIs. Multiplayer: mit anderen online, freie Plätze mit KIs. KI-Arena: Python-KIs spielen gegeneinander.'),
+          ),
+          h(
+            'section',
+            {},
+            h('h3', { class: 'mp-heading' }, 'Eigene KI'),
+            h(
+              'p',
+              {},
+              'Jede KI ist eine einzelne Python-Datei. Sie bekommt in jedem Tick den Spielzustand und antwortet mit Lenken, Schießen und Nitro. Zum Ausprobieren lädst du sie unter „Lokales Spiel → Eigene KI → .py laden“ (bleibt nur in deinem Browser). Per Pull Request in den Ordner ais/ nimmt sie an den globalen KI-Turnieren teil.',
+            ),
+            h(
+              'p',
+              {},
+              h('a', { class: 'help-link', href: KI_DOCS_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Anleitung: eigene KI entwickeln ↗'),
+            ),
           ),
           h('div', { class: 'panel-actions' }, back),
         ),
@@ -115,5 +136,9 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
     if (e.code === 'Escape') nav.go(menuScreen);
   };
   window.addEventListener('keydown', onKey);
-  return () => window.removeEventListener('keydown', onKey);
+  const stopNav = enableKeyNav(root);
+  return () => {
+    stopNav();
+    window.removeEventListener('keydown', onKey);
+  };
 };

@@ -1,5 +1,6 @@
 import { FIELD_PRESETS, LIMITS, type GameConfig } from '../engine';
 import { h } from './dom';
+import { radioGroup } from './keyNav';
 
 export interface SettingsFormOptions {
   /** Nur anzeigen (Mehrspieler-Clients). */
@@ -17,26 +18,23 @@ export function segmented<T extends string>(
   set: (v: T) => void,
   disabled = false,
 ): HTMLElement {
-  const el = h('div', { class: 'segmented' });
-  const render = () =>
-    el.replaceChildren(
-      ...options.map(([value, label]) =>
-        h(
-          'button',
-          {
-            class: `seg${get() === value ? ' selected' : ''}`,
-            disabled,
-            onclick: () => {
-              set(value);
-              render();
-            },
-          },
-          label,
-        ),
-      ),
-    );
+  const buttons = options.map(([value, label]) =>
+    h(
+      'button',
+      {
+        class: 'seg',
+        disabled,
+        onclick: () => {
+          set(value);
+          render();
+        },
+      },
+      label,
+    ),
+  );
+  const render = () => options.forEach(([value], i) => buttons[i]!.classList.toggle('selected', get() === value));
   render();
-  return el;
+  return radioGroup(h('div', { class: 'segmented' }, ...buttons));
 }
 
 export function formRow(label: string, ...control: (Node | string | null)[]): HTMLElement {
@@ -106,7 +104,10 @@ export function gameSettingsRows(
     min: LIMITS.width.min,
     max: LIMITS.width.max,
     value: config.width,
-    onchange: () => change({ width: Math.round(Math.min(LIMITS.width.max, Math.max(LIMITS.width.min, Number(widthInput.value)))) }),
+    onchange: () => {
+      change({ width: Math.round(Math.min(LIMITS.width.max, Math.max(LIMITS.width.min, Number(widthInput.value)))) });
+      markPreset();
+    },
   });
   const heightInput: HTMLInputElement = h('input', {
     class: 'input input-num',
@@ -115,10 +116,12 @@ export function gameSettingsRows(
     min: LIMITS.height.min,
     max: LIMITS.height.max,
     value: config.height,
-    onchange: () =>
-      change({ height: Math.round(Math.min(LIMITS.height.max, Math.max(LIMITS.height.min, Number(heightInput.value)))) }),
+    onchange: () => {
+      change({ height: Math.round(Math.min(LIMITS.height.max, Math.max(LIMITS.height.min, Number(heightInput.value)))) });
+      markPreset();
+    },
   });
-  const presets = h(
+  const presets = radioGroup(h(
     'div',
     { class: 'segmented' },
     ...FIELD_PRESETS.map((p) =>
@@ -132,12 +135,17 @@ export function gameSettingsRows(
             widthInput.value = String(p.width);
             heightInput.value = String(p.height);
             change({ width: p.width, height: p.height });
+            markPreset();
           },
         },
         p.label,
       ),
     ),
-  );
+  ));
+  const markPreset = () =>
+    FIELD_PRESETS.forEach((p, i) =>
+      presets.children[i]!.classList.toggle('selected', p.width === config.width && p.height === config.height),
+    );
   rows.push(formRow('Spielfeld', presets, widthInput, h('span', { class: 'times' }, '×'), heightInput));
 
   // Tempo (rechts = schneller)
@@ -179,7 +187,6 @@ export function gameSettingsRows(
         (v) => change({ wrap: v === 'wrap' }),
         ro,
       ),
-      h('small', { class: 'hint' }, 'Durchlässig: wer das Feld verlässt, erscheint auf der anderen Seite'),
     ),
   );
 

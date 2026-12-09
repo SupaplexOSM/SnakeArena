@@ -5,7 +5,7 @@ from snake_arena import Action, Bot, STRAIGHT, TURN_LEFT, TURN_RIGHT
 
 class Hugger(Bot):
     name = "Hugger"
-    author = "Snake Arena"
+    author = "Claude Agent"
 
     def on_tick(self, state):
         me = state.me

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Rng, step } from '../src/engine';
 import { addGame, emptyAggregate, ranking, summarize, type AggregateFile } from '../src/stats/aggregate';
+import { emptyFilter, matchesFilter, winnersOf } from '../src/stats/gameFilter';
 import { decodeAction, encodeAction, openReplay } from '../src/stats/replay';
 import type { GameRecord, PlayerRecord, Replay } from '../src/stats/types';
 import { pickPlayers, runTournament } from '../tools/lib/tournament';
@@ -67,6 +68,48 @@ describe('Statistik-Aggregat', () => {
     expect(agg.ais.human).toBeUndefined();
     expect(agg.ais.a!.games).toBe(2);
     expect(agg.ais.a!.versus).toEqual({});
+  });
+});
+
+describe('Spielerprofile in der Statistik', () => {
+  it('wertet Profile wie KIs, Gäste und Unfertige nicht', () => {
+    const agg = emptyAggregate();
+    addGame(agg, game([player('player:ALEX 2', 2, 0, 50, { name: 'ALEX 2' }), player('a', 1, 100, 100), player('human', 3, 0, 10)]));
+    addGame(
+      agg,
+      { ...game([player('player:ALEX 2', 3, 0, 20, { name: 'ALEX 2' }), player('a', 1, 0, 30, { unfinished: true }), player('b', 1, 0, 30, { unfinished: true })]), aborted: true },
+    );
+    const alex = agg.ais['player:ALEX 2']!;
+    expect(alex.name).toBe('ALEX 2'); // Ziffern bleiben bei Menschen erhalten
+    expect(alex.games).toBe(2);
+    expect(alex.versus.a).toEqual({ games: 2, ahead: 0, behind: 2, tied: 0 });
+    expect(agg.ais.a!.games).toBe(1);
+    expect(agg.ais.b).toBeUndefined();
+    expect(agg.ais.human).toBeUndefined();
+    addGame(agg, game([player('player:ALEX 2', 1, 0, 20, { name: 'ALEX 2' })]));
+    expect(agg.ais['player:ALEX 2']!.wins).toBe(0);
+    expect(ranking(agg, 1, 'human').map((s) => s.id)).toEqual(['player:ALEX 2']);
+    expect(ranking(agg, 1, 'ai').map((s) => s.id)).toEqual(['a']);
+  });
+});
+
+describe('Spiele-Filter', () => {
+  const g1 = game([player('wanderer', 1, 100, 100), player('claudopus', 2, 0, 50, { heavyKills: 0 })]);
+  const g2 = game([player('wanderer', 2, 0, 40), player('claudopus', 1, 100, 100, { heavyKills: 1 }), player('x', 2, 0, 40)]);
+  const g3 = game([player('player:ALEX', 1, 0, 40)]);
+
+  it('verknüpft Teilnehmer, Sieger, Ereignis und Spielerzahl mit UND', () => {
+    const f = { ...emptyFilter(), with: ['wanderer', 'claudopus'] };
+    expect([g1, g2, g3].filter((g) => matchesFilter(g, f))).toEqual([g1, g2]);
+    expect([g1, g2, g3].filter((g) => matchesFilter(g, { ...f, winner: 'wanderer' }))).toEqual([g1]);
+    expect([g1, g2, g3].filter((g) => matchesFilter(g, { ...emptyFilter(), event: 'heavykill' }))).toEqual([g2]);
+    expect([g1, g2, g3].filter((g) => matchesFilter(g, { ...emptyFilter(), event: 'humans' }))).toEqual([g3]);
+    expect([g1, g2, g3].filter((g) => matchesFilter(g, { ...emptyFilter(), players: 3 }))).toEqual([g2]);
+  });
+
+  it('kennt keinen Sieger in Solo-Spielen', () => {
+    expect(winnersOf(g3)).toEqual([]);
+    expect(winnersOf(g1)).toEqual(['wanderer']);
   });
 });
 

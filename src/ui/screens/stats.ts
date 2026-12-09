@@ -1,6 +1,18 @@
 import { findAi } from '../../ai/registry';
 import { EXTRA_TYPES, TOURNAMENT_CONFIG, type DeathCause } from '../../engine';
-import { ranking, summarize, type AggregateFile, type AiStats } from '../../stats/aggregate';
+import { ranking, summarize, type AggregateFile, type AiStats, type RankingFilter } from '../../stats/aggregate';
+import {
+  emptyFilter,
+  GAME_EVENTS,
+  hasEvent,
+  isFilterActive,
+  matchesFilter,
+  participantsOf,
+  winnersOf,
+  type GameEvent,
+  type GameFilter,
+} from '../../stats/gameFilter';
+import { isHumanId, profileNameOf } from '../../stats/profiles';
 import {
   exportLocalStats,
   importLocalStats,
@@ -12,6 +24,7 @@ import {
 import type { GameRecord } from '../../stats/types';
 import { barList, columnChart, divergingBarList, lineChart, statTile } from '../charts';
 import { formatTime, h } from '../dom';
+import { enableKeyNav, keepFocus, radioGroup } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { load, save } from '../storage';
 import { arenaScreen } from './arena';
@@ -31,8 +44,16 @@ const CAUSES: Record<DeathCause | 'survived', string> = {
 };
 const EXTRA_NAMES: Record<string, string> = { triple: 'Triple', shield: 'Schild', heavy: 'Heavy' };
 
-/** Anzeigename: aus der KI-Datei, sonst der gespeicherte Name. */
-const aiName = (id: string, fallback: string) => findAi(id)?.name ?? fallback;
+/** Anzeigename: aus der KI-Datei bzw. dem Profil, sonst der gespeicherte Name. */
+const aiName = (id: string, fallback: string) =>
+  findAi(id)?.name ?? profileNameOf(id) ?? (id === 'human' ? 'Gast' : fallback.replace(/\s+\d+$/, '') || fallback);
+
+const WHO: [RankingFilter, string][] = [
+  ['all', 'Alle'],
+  ['ai', 'KIs'],
+  ['human', 'Menschen'],
+];
+const GAMES_PAGE = 30;
 
 const pct = (v: number, digits = 0) =>
   `${v.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits })} %`;
@@ -46,18 +67,22 @@ export interface StatsOptions {
 /** Statistik: Rangliste der KIs (global aus den Turnieren oder lokal) und Details pro KI. */
 export function statsScreen(opts: StatsOptions = {}): Screen {
   return (root: HTMLElement, nav: Nav) => {
-    const prefs = load<{ source: Source }>('snakearena.statsView.v1', { source: 'global' });
+    const prefs = load<{ source: Source; who: RankingFilter }>('snakearena.statsView.v1', { source: 'global', who: 'all' });
     let source: Source = opts.source ?? prefs.source;
+    let who: RankingFilter = prefs.who;
+    const savePrefs = () => save('snakearena.statsView.v1', { source, who });
+    let filter: GameFilter = emptyFilter();
+    let shownGames = GAMES_PAGE;
     let selected: string | null = opts.ai ?? null;
     let global: GlobalData | null | undefined;
 
     const body = h('div', { class: 'stats-body' });
-    const sourceSeg = h('div', { class: 'segmented' });
+    const sourceSeg = radioGroup(h('div', { class: 'segmented' }));
     const renderSourceSeg = () =>
       sourceSeg.replaceChildren(
         ...(
           [
-            ['global', 'Global (Turniere)'],
+            ['global', 'Global (KI-Turniere)'],
             ['local', 'Lokal (Browser)'],
           ] as const
         ).map(([v, label]) =>
@@ -67,7 +92,8 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
               class: `seg${source === v ? ' selected' : ''}`,
               onclick: () => {
                 source = v;
-                save('snakearena.statsView.v1', { source });
+                filter = emptyFilter();
+                savePrefs();
                 renderSourceSeg();
                 void render();
               },
@@ -140,16 +166,226 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         return;
       }
 
-      const list = ranking(agg);
-      if (!selected || !agg.ais[selected]) selected = list[0]?.id ?? null;
+      // Global gibt es nur KI-Turniere: dort keine Auswahl KIs/Menschen
+      const showWho = source === 'local';
+      const list = ranking(agg, 1, showWho ? who : 'all');
+      if (!selected || !list.some((s) => s.id === selected)) selected = list[0]?.id ?? null;
+      const whoSeg = radioGroup(
+        h(
+          'div',
+          { class: 'segmented ranking-filter' },
+          ...WHO.map(([v, label]) =>
+            h(
+              'button',
+              {
+                class: `seg${who === v ? ' selected' : ''}`,
+                onclick: () => {
+                  if (who === v) return;
+                  who = v;
+                  savePrefs();
+                  void render().then(() => body.querySelector<HTMLElement>('.ranking-filter .seg.selected')?.focus({ preventScroll: true }));
+                },
+              },
+              label,
+            ),
+          ),
+        ),
+      );
+      const gamesEl = h('section', { class: 'panel stats-games', id: 'stats-games' });
+      const renderGamesPanel = () => keepFocus(gamesEl, () => gamesEl.replaceChildren(...gamesPanel(recent, replayIds, renderGamesPanel).filter((e): e is HTMLElement => !!e)));
+      renderGamesPanel();
       body.replaceChildren(
         h(
           'div',
           { class: 'stats-grid' },
-          h('section', { class: 'panel stats-ranking' }, h('h2', { class: 'panel-title' }, 'Rangliste'), rankingTable(list), footer),
-          h('section', { class: 'panel stats-detail' }, selected ? detail(agg, agg.ais[selected]!, recent, replayIds) : ''),
+          h(
+            'section',
+            { class: 'panel stats-ranking' },
+            h('h2', { class: 'panel-title' }, 'Rangliste'),
+            showWho ? whoSeg : null,
+            list.length
+              ? rankingTable(list)
+              : h(
+                  'p',
+                  { class: 'stats-empty' },
+                  showWho && who === 'human' ? 'Noch keine Spiele mit Spielerprofil.' : 'Keine Einträge.',
+                ),
+            footer,
+          ),
+          h(
+            'section',
+            { class: 'panel stats-detail' },
+            selected
+              ? detail(agg, agg.ais[selected]!, () => {
+                  filter = { ...emptyFilter(), with: [selected!] };
+                  shownGames = GAMES_PAGE;
+                  renderGamesPanel();
+                  gamesEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                })
+              : '',
+          ),
+        ),
+        gamesEl,
+      );
+    }
+
+    /** „Letzte Spiele“ mit Filtern (Teilnehmer, Sieger, Ereignis, Spielerzahl). */
+    function gamesPanel(recent: GameRecord[], replayIds: Set<string>, rerender: () => void): (HTMLElement | null)[] {
+      const people = [...participantsOf(recent)]
+        .map(([id, name]) => ({ id, name: aiName(id, name) }))
+        .sort((a, b) => Number(isHumanId(b.id)) - Number(isHumanId(a.id)) || a.name.localeCompare(b.name, 'de'));
+      const nameById = new Map(people.map((p) => [p.id, p.name]));
+      const update = (patch: Partial<GameFilter>) => {
+        filter = { ...filter, ...patch };
+        shownGames = GAMES_PAGE;
+        rerender();
+      };
+      const select = (label: string, value: string, options: [string, string][], onChange: (v: string) => void) => {
+        const el: HTMLSelectElement = h(
+          'select',
+          { class: 'input select', 'aria-label': label, onchange: () => onChange(el.value) },
+          ...options.map(([v, text]) => h('option', { value: v, selected: v === value }, text)),
+        );
+        return h('label', { class: 'filter-field' }, h('span', { class: 'filter-label' }, label), el);
+      };
+      const personOptions = (exclude: string[] = []): [string, string][] =>
+        people.filter((p) => !exclude.includes(p.id)).map((p) => [p.id, isHumanId(p.id) ? `${p.name} (Mensch)` : p.name]);
+      const counts = [...new Set(recent.map((g) => g.players.length))].sort((a, b) => a - b);
+
+      const withChips = filter.with.map((id) =>
+        h(
+          'span',
+          { class: 'upload-chip' },
+          nameById.get(id) ?? aiName(id, id),
+          h(
+            'button',
+            {
+              class: 'chip-remove',
+              title: 'Entfernen',
+              'aria-label': `${nameById.get(id) ?? id} entfernen`,
+              onclick: () => update({ with: filter.with.filter((x) => x !== id) }),
+            },
+            '×',
+          ),
         ),
       );
+      const addWith = personOptions(filter.with);
+      const controls = h(
+        'div',
+        { class: 'game-filters' },
+        h(
+          'div',
+          { class: 'filter-field filter-with' },
+          h('span', { class: 'filter-label' }, 'Mit'),
+          h(
+            'div',
+            { class: 'filter-chips' },
+            ...withChips,
+            addWith.length
+              ? (() => {
+                  const el: HTMLSelectElement = h(
+                    'select',
+                    {
+                      class: 'input select',
+                      'aria-label': 'Teilnehmer hinzufügen',
+                      onchange: () => el.value && update({ with: [...filter.with, el.value] }),
+                    },
+                    h('option', { value: '', selected: true }, filter.with.length ? '+ und …' : 'Alle'),
+                    ...addWith.map(([v, text]) => h('option', { value: v }, text)),
+                  );
+                  return el;
+                })()
+              : null,
+          ),
+        ),
+        select('Sieger', filter.winner, [['', 'Egal'], ...personOptions()], (v) => update({ winner: v })),
+        select(
+          'Ereignis',
+          filter.event,
+          [
+            ['', 'Egal'],
+            ...(Object.entries(GAME_EVENTS) as [GameEvent, string][]).filter(
+              ([e]) => source === 'local' || (e !== 'humans' && e !== 'aisonly'),
+            ),
+          ],
+          (v) => update({ event: v as GameEvent | '' }),
+        ),
+        select('Spieler', String(filter.players), [['0', 'Egal'], ...counts.map((n) => [String(n), String(n)] as [string, string])], (v) =>
+          update({ players: Number(v) }),
+        ),
+        isFilterActive(filter) ? h('button', { class: 'seg-btn', onclick: () => update(emptyFilter()) }, 'Zurücksetzen') : null,
+      );
+
+      const matching = recent.filter((g) => matchesFilter(g, filter));
+      const list = matching.slice(0, shownGames);
+      const rows = list.map((g) => {
+        const winners = new Set(winnersOf(g));
+        const ordered = [...g.players].sort((a, b) => a.rank - b.rank);
+        const errors = g.players.filter((p) => p.lastError);
+        const tags = [
+          g.players.length === 1 ? 'Solo' : null,
+          g.aborted ? GAME_EVENTS.aborted : null,
+          hasEvent(g, 'heavykill') ? 'Heavy-Kill' : null,
+        ].filter(Boolean) as string[];
+        return h(
+          'div',
+          { class: 'game-row' },
+          h('span', { class: 'game-time' }, new Date(g.time).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })),
+          h(
+            'span',
+            { class: 'game-others' },
+            ...ordered.map((p) =>
+              h(
+                'span',
+                {
+                  class: `game-player${winners.has(p.ai) && p.rank === 1 ? ' winner' : ''}${filter.with.includes(p.ai) ? ' hl' : ''}`,
+                  style: { color: p.color },
+                  title: p.unfinished ? 'lebte noch beim Abbruch' : '',
+                },
+                `${p.unfinished ? '' : `${p.rank}. `}${aiName(p.ai, p.name)}`,
+                h('small', {}, p.unfinished ? ' –' : ` ${Math.round(p.winPercent)}%`),
+              ),
+            ),
+          ),
+          ...tags.map((t) => h('span', { class: 'game-tag' }, t)),
+          errors.length
+            ? h('span', { class: 'game-error', title: errors.map((p) => `${p.name}: ${p.lastError}`).join('\n') }, 'Fehler')
+            : null,
+          replayIds.has(g.id) ? h('button', { class: 'seg-btn', onclick: () => nav.go(arenaScreen({ replayId: g.id })) }, 'Ansehen') : null,
+        );
+      });
+
+      return [
+        h('h2', { class: 'panel-title' }, 'Letzte Spiele'),
+        controls,
+        h(
+          'p',
+          { class: 'stats-note' },
+          isFilterActive(filter)
+            ? `${matching.length} von ${recent.length} gespeicherten Spielen passen`
+            : `${recent.length} gespeicherte Spiele`,
+        ),
+        rows.length
+          ? h('div', { class: 'game-list' }, ...rows)
+          : h('p', { class: 'stats-empty' }, recent.length ? 'Keine Spiele passen zum Filter.' : 'Noch keine Spiele.'),
+        matching.length > list.length
+          ? h(
+              'div',
+              { class: 'stats-tools' },
+              h(
+                'button',
+                {
+                  class: 'seg-btn',
+                  onclick: () => {
+                    shownGames += GAMES_PAGE;
+                    rerender();
+                  },
+                },
+                `Mehr anzeigen (${matching.length - list.length})`,
+              ),
+            )
+          : null,
+      ];
     }
 
     function rankingTable(list: AiStats[]): HTMLElement {
@@ -159,7 +395,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         h(
           'thead',
           {},
-          h('tr', {}, h('th', {}, '#'), h('th', {}, 'KI'), h('th', {}, 'Ø Sieg'), h('th', {}, 'Spiele'), h('th', {}, 'Siege'), h('th', {}, 'Überlebt')),
+          h('tr', {}, h('th', {}, '#'), h('th', {}, 'Name'), h('th', {}, 'Spiele'), h('th', {}, 'Platzquote'), h('th', {}, 'Siegquote'), h('th', {}, 'Überlebenszeit')),
         ),
         h(
           'tbody',
@@ -178,19 +414,20 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
                 onkeydown: (e: KeyboardEvent) => {
                   if (e.key === 'Enter') {
                     selected = s.id;
-                    void render();
+                    // Fokus nach dem Neuaufbau wieder auf die gewählte Zeile
+                    void render().then(() => body.querySelector<HTMLElement>('tr.clickable.own')?.focus({ preventScroll: true }));
                   }
                 },
               },
               h('td', {}, i + 1),
-              h('td', {}, aiName(s.id, s.name)),
+              h('td', {}, aiName(s.id, s.name), isHumanId(s.id) && who === 'all' ? h('small', { class: 'human-mark', title: 'Mensch' }, ' ☺') : null),
+              h('td', {}, s.games.toLocaleString('de-DE')),
               h(
                 'td',
                 { class: 'bar-cell' },
                 h('span', { class: 'bar-track small' }, h('i', { class: 'bar-fill', style: { width: `${m.avgWinPercent}%` } })),
                 pct(m.avgWinPercent, 1),
               ),
-              h('td', {}, s.games.toLocaleString('de-DE')),
               h('td', {}, pct(m.winRate * 100)),
               h('td', {}, pct(m.avgSurvivedFraction * 100)),
             );
@@ -199,7 +436,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
       );
     }
 
-    function detail(agg: AggregateFile, s: AiStats, recent: GameRecord[], replayIds: Set<string>): HTMLElement {
+    function detail(agg: AggregateFile, s: AiStats, showGames: () => void): HTMLElement {
       const m = summarize(s);
       const def = findAi(s.id);
       const tickMs = TOURNAMENT_CONFIG.tickMs ?? 85;
@@ -208,29 +445,25 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
       const tiles = h(
         'div',
         { class: 'stat-tiles' },
-        statTile('Ø Sieg', pct(m.avgWinPercent, 1)),
         statTile('Spiele', s.games.toLocaleString('de-DE')),
-        statTile('Siege', s.wins.toLocaleString('de-DE'), pct(m.winRate * 100, 1)),
-        statTile(
-          'Ø Überleben',
-          `${Math.round(m.avgSurvivedTicks)} Ticks`,
-          `≈ ${formatTime(m.avgSurvivedTicks * tickMs)} min`,
-        ),
+        statTile('Platzquote', pct(m.avgWinPercent, 1)),
+        statTile('Siegquote', pct(m.winRate * 100, 1), `${s.wins.toLocaleString('de-DE')} Siege`),
+        statTile('Überlebenszeit', pct(m.avgSurvivedFraction * 100, 1), 'der Spielzeit'),
       );
 
       const survivalNote = h(
         'p',
         { class: 'stats-note big' },
-        `${aiName(s.id, s.name)} hat im Mittel ${pct(m.avgSurvivedFraction * 100)} der Spielzeit überlebt.`,
+        `${aiName(s.id, s.name)} hat im Mittel ${formatTime(m.avgSurvivedTicks * tickMs)} min (${Math.round(m.avgSurvivedTicks)} Ticks) überlebt.`,
       );
 
       const histogram = columnChart(
         s.histogram.map((n, i) => ({
           label: `${i * 10}`,
           value: n,
-          tip: `${i * 10} % Sieg: ${n} Spiele (${pct((n / Math.max(1, s.games)) * 100)})`,
+          tip: `${i * 10} % Platzquote: ${n} Spiele (${pct((n / Math.max(1, s.games)) * 100)})`,
         })),
-        { title: 'Häufigkeit der Sieg-Prozentwerte' },
+        { title: 'Häufigkeit der Platzquoten' },
       );
 
       // Platzierungen nach Spielerzahl
@@ -292,7 +525,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
           digits: 2,
         })),
       ];
-      const pool = Object.values(agg.ais).filter((a) => a.games > 0);
+      const pool = Object.values(agg.ais).filter((a) => a.games > 0 && !isHumanId(a.id));
       const perGame = divergingBarList(
         metrics.map((mt) => {
           const value = mt.get(s);
@@ -300,22 +533,6 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
           return { label: mt.label, value, mean, display: fmt(value, mt.digits), meanDisplay: fmt(mean, mt.digits) };
         }),
         'Pro Spiel im Vergleich',
-        'Mitte = Durchschnitt aller KIs. Grün nach rechts: mehr, rot nach links: weniger (doppelt so viel bzw. nichts = ganzer Balken).',
-      );
-
-      const secs = (ticks: number) => `${fmt((ticks * tickMs) / 1000, 1)} s`;
-      const nitro = h(
-        'figure',
-        { class: 'chart-wrap' },
-        h('figcaption', {}, 'Nitro'),
-        h(
-          'div',
-          { class: 'stat-tiles' },
-          statTile('Gesamt', secs(s.nitroTicks ?? 0), `${(s.nitroUses ?? 0).toLocaleString('de-DE')} Einsätze`),
-          statTile('Pro Spiel', secs(m.nitroTicksPerGame), `${fmt(m.nitroUsesPerGame, 2)} Einsätze`),
-          statTile('Ø pro Einsatz', secs(m.nitroTicksPerUse), `${fmt(m.nitroTicksPerUse, 1)} Ticks`),
-          statTile('Genutzt', pct(m.nitroShare * 100, 1), 'vom verfügbaren Nitro'),
-        ),
       );
 
       const versus = Object.entries(s.versus).sort((a, b) => b[1].games - a[1].games);
@@ -323,7 +540,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         ? h(
             'figure',
             { class: 'chart-wrap' },
-            h('figcaption', {}, 'Bilanz gegen andere KIs (besser platziert)'),
+            h('figcaption', {}, 'Bilanz gegen andere (besser platziert)'),
             h(
               'table',
               { class: 'results compact' },
@@ -356,44 +573,19 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
                 const label = new Date(d).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
                 return { label, value: sum / n, tip: `${label}: Ø ${pct(sum / n, 1)} in ${n} Spielen` };
               }),
-              'Verlauf: Ø Sieg-% pro Tag',
+              'Verlauf: Platzquote pro Tag',
             )
           : '';
 
-      const mine = recent.filter((g) => g.players.some((p) => p.ai === s.id)).slice(0, 12);
-      const games = mine.length
-        ? h(
-            'figure',
-            { class: 'chart-wrap' },
-            h('figcaption', {}, 'Letzte Spiele'),
-            h(
-              'div',
-              { class: 'game-list' },
-              ...mine.map((g) => {
-                const me = g.players.find((p) => p.ai === s.id)!;
-                const others = g.players.filter((p) => p !== me).map((p) => `${p.name} ${Math.round(p.winPercent)}%`);
-                return h(
-                  'div',
-                  { class: 'game-row' },
-                  h('span', { class: 'game-time' }, new Date(g.time).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })),
-                  h('span', { class: 'game-me' }, `${Math.round(me.winPercent)}%`),
-                  h('span', { class: 'game-others' }, `vs. ${others.join(', ')}`),
-                  me.lastError ? h('span', { class: 'game-error', title: me.lastError }, 'Fehler') : null,
-                  replayIds.has(g.id)
-                    ? h('button', { class: 'seg-btn', onclick: () => nav.go(arenaScreen({ replayId: g.id })) }, 'Ansehen')
-                    : null,
-                );
-              }),
-            ),
-          )
-        : '';
-
-      const tech = h(
+      const human = isHumanId(s.id);
+      const tech = human
+        ? null
+        : h(
         'p',
         { class: 'stats-note' },
         `Ø Rechenzeit ${fmt(m.avgMs, 2)} ms/Zug · ${s.errors} Fehler insgesamt · ${versions} Version${versions === 1 ? '' : 'en'}` +
           (def?.author ? ` · Autor: ${def.author}` : ''),
-      );
+          );
 
       return h(
         'div',
@@ -401,8 +593,8 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         h('h2', { class: 'panel-title' }, aiName(s.id, s.name)),
         tiles,
         survivalNote,
-        h('div', { class: 'chart-grid' }, histogram, placements, causes, perGame, nitro, trend, versusTable),
-        games,
+        h('div', { class: 'chart-grid' }, histogram, placements, causes, perGame, trend, versusTable),
+        h('div', { class: 'stats-tools' }, h('button', { class: 'seg-btn', onclick: showGames }, `Spiele von ${aiName(s.id, s.name)} anzeigen`)),
         tech,
       );
     }
@@ -461,6 +653,10 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
       if (e.code === 'Escape') nav.go(menuScreen);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const stopNav = enableKeyNav(root);
+    return () => {
+      stopNav();
+      window.removeEventListener('keydown', onKey);
+    };
   };
 }

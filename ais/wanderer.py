@@ -5,7 +5,7 @@ from snake_arena import Action, Bot, STRAIGHT, TRAIL, TURN_LEFT, TURN_RIGHT
 
 class Wanderer(Bot):
     name = "Wanderer"
-    author = "Snake Arena"
+    author = "Claude Agent"
 
     def on_tick(self, state):
         me = state.me

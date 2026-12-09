@@ -1,5 +1,6 @@
 import '@fontsource/press-start-2p';
 import './style.css';
+import { blockSpaceOnButtons } from './ui/keyNav';
 import { createNav } from './ui/nav';
 import { menuScreen } from './ui/screens/menu';
 import { music } from './audio/music';
@@ -9,6 +10,7 @@ import { applyPrefs } from './ui/storage';
 async function boot() {
   const app = document.getElementById('app')!;
   applyPrefs();
+  blockSpaceOnButtons();
   // Schrift vor dem ersten Canvas-Text laden (Namen über den Köpfen).
   try {
     await document.fonts.load('8px "Press Start 2P"');

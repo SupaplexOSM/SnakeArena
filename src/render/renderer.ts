@@ -13,6 +13,7 @@ import {
 import { mix, rgba } from '../ui/colors';
 import type { Camera } from './camera';
 import { EXTRA_COLORS } from './fx';
+import { headMotion, projectileMotion, type HeadMotion } from './motion';
 import { Particles } from './particles';
 
 export interface RenderOptions {
@@ -21,11 +22,12 @@ export interface RenderOptions {
   glow: boolean;
   /** Laufzeit in ms (für Animationen). */
   time: number;
-  /** Optional hervorgehobene Schlange (eigener Spieler). */
-  highlightId?: number;
   /** Deckkraft des Spielfelds (z. B. gedimmt im Attract-Mode). */
   alpha?: number;
 }
+
+/** Zeitkonstante, mit der der Namensabstand Effekt-Ringen folgt (ms). */
+const LABEL_LIFT_MS = 120;
 
 interface SnakePalette {
   tubeOuter: string;
@@ -55,6 +57,10 @@ export class Renderer {
   private readonly bctx: CanvasRenderingContext2D;
   private readonly filterSupported: boolean;
   private readonly palettes = new Map<string, SnakePalette>();
+  private readonly labelLift = new Map<number, { lift: number; at: number }>();
+  /** Pro Frame: angezeigte Kopfpositionen und noch nicht erreichte Spurfelder. */
+  private motions: HeadMotion[] = [];
+  private readonly hidden = new Set<number>();
   private dpr = 1;
   cssWidth = 0;
   cssHeight = 0;
@@ -100,6 +106,7 @@ export class Renderer {
     c.fillStyle = OUTSIDE_BG;
     c.fillRect(0, 0, W, H);
     const baseAlpha = opts.alpha ?? 1;
+    this.prepareMotion(state, opts.time);
 
     if (!grid.wrap) {
       this.drawWorld(state, opts, ox, oy, s, baseAlpha);
@@ -208,7 +215,7 @@ export class Renderer {
       for (let x = x0; x <= x1; x++) {
         const i = y * grid.width + x;
         const kind = grid.kind[i];
-        if (kind === CELL_EMPTY) continue;
+        if (kind === CELL_EMPTY || this.hidden.has(i)) continue;
         const X = px(x);
         const Y = py(y);
         const cw = px(x + 1) - X;
@@ -245,48 +252,85 @@ export class Renderer {
     for (const p of state.projectiles) this.drawProjectile(state, p, ox, oy, s, opts.time);
 
     // Köpfe und Effekte
-    for (const snake of state.snakes) this.drawHead(snake, px, py, s, opts);
-    for (const snake of state.snakes) if (snake.alive) this.drawEffects(state, snake, ox, oy, s, opts.time);
+    for (const snake of state.snakes) this.drawHead(snake, this.motions[snake.id]!, px, py, ox, oy, s);
+    for (const snake of state.snakes) if (snake.alive) this.drawEffects(state, snake, this.motions[snake.id]!, ox, oy, s, opts.time);
 
     this.particles.draw(c, ox, oy, s, alpha);
     c.globalAlpha = alpha;
 
     // Namen
     if (opts.showNames) {
-      const fontPx = Math.max(7, Math.round(7 * this.dpr));
+      const fontPx = Math.max(10, Math.round(10 * this.dpr));
       c.font = `${fontPx}px "Press Start 2P", monospace`;
       c.textAlign = 'center';
       c.textBaseline = 'bottom';
+      const shadow = Math.max(1, Math.round(this.dpr));
       for (const snake of state.snakes) {
         if (!snake.alive) continue;
         const fx = snake.effects;
         const rings = (fx.shield > 0 ? 1 : 0) + (fx.heavy > 0 ? 1 : 0) + (fx.triple > 0 ? 1 : 0);
-        const tx = px(snake.x) + s / 2;
-        const lift = rings > 0 ? s * (0.95 + (rings - 1) * 0.32) - s / 2 + Math.max(3, s * 0.3) : Math.max(3, s * 0.35);
-        const ty = py(snake.y) - lift;
+        const lift = this.smoothLift(snake.id, rings > 0 ? s * (0.95 + (rings - 1) * 0.32) - s / 2 + Math.max(3, s * 0.3) : Math.max(3, s * 0.35), opts.time);
+        const m = this.motions[snake.id]!;
+        const tx = ox + (m.x + 0.5) * s;
+        const ty = oy + m.y * s - lift;
         c.fillStyle = 'rgba(0,0,0,0.65)';
-        c.fillText(snake.name, tx + 1, ty + 1);
+        c.fillText(snake.name, tx + shadow, ty + shadow);
         c.fillStyle = snake.color;
         c.fillText(snake.name, tx, ty);
       }
     }
   }
 
+  /**
+   * Kopfpositionen für diesen Frame bestimmen. Spurfelder, die der gleitende Kopf noch nicht
+   * erreicht hat, werden ausgeblendet – die Spur wächst so stetig mit dem Kopf mit.
+   */
+  private prepareMotion(state: GameState, time: number): void {
+    const { grid } = state;
+    this.hidden.clear();
+    this.motions = state.snakes.map((snake) => headMotion(state, snake.id, time));
+    for (const m of this.motions) {
+      for (let k = Math.floor(m.travelled) + 1; k <= m.steps; k++) {
+        let x = m.fromX + m.dx * k;
+        let y = m.fromY + m.dy * k;
+        if (grid.wrap) {
+          x = ((x % grid.width) + grid.width) % grid.width;
+          y = ((y % grid.height) + grid.height) % grid.height;
+        }
+        if (x >= 0 && y >= 0 && x < grid.width && y < grid.height) this.hidden.add(y * grid.width + x);
+      }
+    }
+  }
+
+  /** Abstand des Namens über dem Kopf weich nachführen (Effekt-Ringe kommen und gehen). */
+  private smoothLift(id: number, target: number, time: number): number {
+    const l = this.labelLift.get(id);
+    if (!l || time < l.at) {
+      this.labelLift.set(id, { lift: target, at: time });
+      return target;
+    }
+    l.lift += (target - l.lift) * Math.min(1, (time - l.at) / LABEL_LIFT_MS);
+    l.at = time;
+    return l.lift;
+  }
+
   private drawHead(
     snake: SnakeState,
+    m: HeadMotion,
     px: (x: number) => number,
     py: (y: number) => number,
+    ox: number,
+    oy: number,
     s: number,
-    opts: RenderOptions,
   ): void {
     const c = this.sctx;
-    const X = px(snake.x);
-    const Y = py(snake.y);
-    const cw = px(snake.x + 1) - X;
-    const ch = py(snake.y + 1) - Y;
     const pal = this.palette(snake.color);
 
     if (!snake.alive) {
+      const X = px(snake.x);
+      const Y = py(snake.y);
+      const cw = px(snake.x + 1) - X;
+      const ch = py(snake.y + 1) - Y;
       // Ausgeschieden: ein X im Kopf
       c.strokeStyle = pal.deadInner;
       c.lineWidth = Math.max(1, s * 0.15);
@@ -299,6 +343,15 @@ export class Renderer {
       return;
     }
 
+    // Gleitende Kopfposition (zwischen zwei Ticks)
+    const X = Math.round(ox + m.x * s);
+    const Y = Math.round(oy + m.y * s);
+    const cw = Math.round(ox + (m.x + 1) * s) - X;
+    const ch = Math.round(oy + (m.y + 1) * s) - Y;
+    // Röhrenmantel unter dem Kopf: deckt das Feld ab, in das der Kopf gerade hineinwächst.
+    c.fillStyle = pal.tubeOuter;
+    c.fillRect(X, Y, cw, ch);
+
     // Kopf: etwas hellere, breitere Röhre mit kleinem Leuchtpunkt vorn – bewusst dezent.
     const inset = cw >= 4 ? Math.max(1, Math.round(s * 0.14)) : 0;
     let l = X + inset;
@@ -306,17 +359,16 @@ export class Renderer {
     let t = Y + inset;
     let b = Y + ch - inset;
     // Zur Spur hin verbinden (Gegenrichtung der Fahrt)
-    const back = (snake.dir + 2) % 4;
-    if (back === 0) t = Y;
-    else if (back === 1) r = X + cw;
-    else if (back === 2) b = Y + ch;
+    if (m.dy < 0) b = Y + ch;
+    else if (m.dx < 0) r = X + cw;
+    else if (m.dy > 0) t = Y;
     else l = X;
     c.fillStyle = pal.head;
     c.fillRect(l, t, r - l, b - t);
     if (s >= 6) {
       const dot = Math.max(1, Math.round(s * 0.2));
-      const fx = DX[snake.dir]!;
-      const fy = DY[snake.dir]!;
+      const fx = m.dx;
+      const fy = m.dy;
       c.fillStyle = '#ffffff';
       c.fillRect(
         Math.round(X + cw / 2 + fx * cw * 0.18 - dot / 2),
@@ -327,8 +379,8 @@ export class Renderer {
     }
     // Nitro: helle Geschwindigkeitslinien hinter dem Kopf
     if (snake.nitroActive && s >= 4) {
-      const fx = DX[snake.dir]!;
-      const fy = DY[snake.dir]!;
+      const fx = m.dx;
+      const fy = m.dy;
       const len = s * 2.4;
       const cxp = X + cw / 2;
       const cyp = Y + ch / 2;
@@ -343,14 +395,6 @@ export class Renderer {
         c.lineTo(cxp + sx - fx * len, cyp + sy - fy * len);
       }
       c.stroke();
-    }
-    // Eigene Schlange: feiner, pulsierender Rahmen statt größerem Kopf
-    if (opts.highlightId === snake.id && s >= 4) {
-      const pulse = 0.5 + 0.5 * Math.sin(opts.time / 160);
-      c.strokeStyle = `rgba(255,255,255,${(0.25 + 0.45 * pulse).toFixed(3)})`;
-      c.lineWidth = 1;
-      const m = Math.max(2, Math.round(s * 0.25));
-      c.strokeRect(X - m + 0.5, Y - m + 0.5, cw + 2 * m - 1, ch + 2 * m - 1);
     }
   }
 
@@ -408,8 +452,9 @@ export class Renderer {
   private drawProjectile(state: GameState, p: Projectile, ox: number, oy: number, s: number, time: number): void {
     const c = this.sctx;
     const color = state.snakes[p.owner]?.color ?? '#ffffff';
-    const cx = ox + (p.x + 0.5) * s;
-    const cy = oy + (p.y + 0.5) * s;
+    const pos = projectileMotion(state, p, time);
+    const cx = ox + (pos.x + 0.5) * s;
+    const cy = oy + (pos.y + 0.5) * s;
     const bx = -DX[p.dir]!;
     const by = -DY[p.dir]!;
     if (!p.heavy) {
@@ -455,10 +500,10 @@ export class Renderer {
   }
 
   /** Ablauf-Kreise um den Kopf (Schild, Heavy, Triple) und Schild-Schimmer. */
-  private drawEffects(state: GameState, snake: SnakeState, ox: number, oy: number, s: number, time: number): void {
+  private drawEffects(state: GameState, snake: SnakeState, m: HeadMotion, ox: number, oy: number, s: number, time: number): void {
     const c = this.sctx;
-    const cx = ox + (snake.x + 0.5) * s;
-    const cy = oy + (snake.y + 0.5) * s;
+    const cx = ox + (m.x + 0.5) * s;
+    const cy = oy + (m.y + 0.5) * s;
     const t = state.timing;
     const fx = snake.effects;
 

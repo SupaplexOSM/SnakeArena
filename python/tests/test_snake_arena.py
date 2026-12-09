@@ -70,6 +70,22 @@ class StateTests(unittest.TestCase):
         self.assertEqual(dm.get(1, 2), 2)
         self.assertEqual(dm.get(3, 0), -1)
 
+    def test_regions(self):
+        st = make_state(["0.1..", "..1..", "..1.."], [(0, 0, sa.RIGHT, None), (2, 0, sa.DOWN, None)])
+        reg = st.regions()
+        self.assertEqual(len(reg), 2)
+        self.assertEqual(sorted(reg.sizes), [5, 6])
+        self.assertEqual(reg.id_at(2, 1), -1)
+        self.assertEqual(reg.size_at(1, 0), 5)
+        self.assertEqual(reg.size_at(4, 2), 6)
+        self.assertEqual(reg.id_at(-1, 0), -1)
+        # Kopf 0 grenzt nur an den linken Bereich, Kopf 1 an beide
+        self.assertEqual(len(reg.around(0, 0)), 1)
+        self.assertEqual(len(reg.around(2, 0)), 2)
+        self.assertIs(st.regions(), reg)
+        wrapped = make_state(["0.1..", "..1..", "..1.."], [(0, 0, sa.RIGHT, None), (2, 0, sa.DOWN, None)], wrap=True)
+        self.assertEqual(len(wrapped.regions()), 1)
+
     def test_territory(self):
         st = make_state(["0.....1"], [(0, 0, sa.RIGHT, None), (6, 0, sa.LEFT, None)])
         t = st.territory()

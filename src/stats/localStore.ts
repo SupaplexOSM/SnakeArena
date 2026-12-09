@@ -6,7 +6,7 @@ import type { GameRecord, ReplayIndexEntry } from './types';
  * Gleiches Format wie die globale Statistik, damit dieselbe Ansicht beides zeigen kann.
  */
 const KEY = 'snakearena.localStats.v1';
-const KEEP_RECENT = 100;
+const KEEP_RECENT = 300;
 
 export interface LocalStats {
   aggregate: AggregateFile;

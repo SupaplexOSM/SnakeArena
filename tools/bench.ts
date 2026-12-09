@@ -6,7 +6,7 @@ import { playHeadless } from './lib/headless';
 import { PythonProcess } from './lib/pythonHost';
 
 const games = Number(process.argv[2] ?? 6);
-const ais = (process.argv[3] ?? 'cursorshot,wanderer,hugger').split(',');
+const ais = (process.argv[3] ?? 'claudopus,wanderer,hugger').split(',');
 
 const py = new PythonProcess();
 const score = new Map<string, { win: number; n: number; ms: number; errors: number }>();

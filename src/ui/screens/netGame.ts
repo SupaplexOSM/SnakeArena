@@ -1,11 +1,17 @@
 import { workerTimers } from '../../game/workerTimer';
 import { leaveSession } from '../../net/active';
 import type { NetSession } from '../../net/clientSession';
+import { recordLocalGame } from '../../stats/localStore';
+import { getActiveProfile, profileStatsId } from '../../stats/profiles';
+import { buildRecord, gameId } from '../../stats/record';
 import { CAUSE_TEXT, GameView } from '../gameView';
 import type { Nav, Screen } from '../nav';
 import { alertBanner, lobbyScreen } from './lobby';
 import { multiplayerScreen } from './multiplayer';
 import { COUNTDOWN_MS, PLAY_HELP } from './play';
+
+/** Schon in die Statistik übernommene Spielstände (auch über Bildschirmwechsel hinweg). */
+const recordedStates = new WeakSet<object>();
 
 /**
  * Mehrspieler-Spiel. Der Host tickt das Spiel nach dem Countdown, Clients zeigen die empfangenen
@@ -61,7 +67,20 @@ export function netGameScreen(session: NetSession): Screen {
       }
     };
 
+    /** Jedes beendete Spiel einmal in die lokale Statistik (mit eigenem Profil). */
+    const recordOver = () => {
+      const s = session.state;
+      if (!s || s.status !== 'over' || recordedStates.has(s) || s.tick === 0) return;
+      recordedStates.add(s);
+      const profile = getActiveProfile();
+      const humans = new Map<number, string>();
+      const mine = session.mySnakeId !== null ? s.snakes[session.mySnakeId] : undefined;
+      if (profile && mine && mine.name === profile.name) humans.set(mine.id, profileStatsId(profile.name));
+      recordLocalGame(buildRecord(gameId(s.seed), new Date().toISOString(), s, new Map(), new Map(), humans));
+    };
+
     const showOver = () => {
+      recordOver();
       if (session.role === 'host') {
         view.showResults([
           { label: 'Spiel schließen', onClick: () => void leave() },

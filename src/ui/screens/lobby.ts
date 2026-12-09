@@ -4,6 +4,7 @@ import { leaveSession } from '../../net/active';
 import type { NetSession } from '../../net/clientSession';
 import type { LobbyState } from '../../net/protocol';
 import { h } from '../dom';
+import { enableKeyNav, keepFocus } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { cleanPlayerName, loadLocalSetup, playerRows, saveLocalSetup } from '../playerForm';
 import { formRow, gameSettingsRows } from '../settingsForm';
@@ -70,6 +71,8 @@ export function lobbyScreen(session: NetSession): Screen {
     );
 
     let settingsBuiltFor = '';
+    /** Auswahl für „+ KI hinzufügen“ (bleibt beim Neuaufbau erhalten). */
+    let chosenAi = DEFAULT_AI_ID;
     const render = (lobby: LobbyState | null) => {
       if (!lobby) {
         titleEl.textContent = 'Verbinde …';
@@ -88,7 +91,7 @@ export function lobbyScreen(session: NetSession): Screen {
             ? `${lobby.slots.length}/${max} Plätze belegt. Freie Plätze bleiben leer oder werden mit KIs gefüllt.`
             : `${lobby.slots.length}/${max} Plätze belegt · warte auf den Start durch den Host …`;
 
-      slotsEl.replaceChildren(
+      keepFocus(slotsEl, () => slotsEl.replaceChildren(
         ...lobby.slots.map((slot) => {
           const self = slot.peerId === session.room.selfId;
           const tag = slot.host ? 'Host' : slot.kind === 'ai' ? 'KI' : 'Mensch';
@@ -119,20 +122,21 @@ export function lobbyScreen(session: NetSession): Screen {
             ...controls,
           );
         }),
-      );
+      ));
 
       // KI hinzufügen (nur Host, solange Platz ist)
-      addAiEl.replaceChildren();
-      if (isHost && lobby.status === 'lobby' && lobby.slots.length < max) {
-        let chosen = DEFAULT_AI_ID;
-        addAiEl.append(
-          formRow(
-            'KI-Platz',
-            aiSelect(chosen, (id) => (chosen = id)),
-            h('button', { class: 'seg-btn', onclick: () => session.role === 'host' && session.addAi(chosen) }, '+ KI hinzufügen'),
-          ),
-        );
-      }
+      keepFocus(addAiEl, () => {
+        addAiEl.replaceChildren();
+        if (isHost && lobby.status === 'lobby' && lobby.slots.length < max) {
+          addAiEl.append(
+            formRow(
+              'KI-Platz',
+              aiSelect(chosenAi, (id) => (chosenAi = id)),
+              h('button', { class: 'seg-btn', onclick: () => session.role === 'host' && session.addAi(chosenAi) }, '+ KI hinzufügen'),
+            ),
+          );
+        }
+      });
       // Host: Python für die KI-Plätze schon jetzt im Hintergrund laden
       if (isHost && lobby.status === 'lobby') {
         preloadPython(lobby.slots.filter((s) => s.kind === 'ai' && findAi(s.aiId ?? '')?.kind === 'python').length);
@@ -146,12 +150,14 @@ export function lobbyScreen(session: NetSession): Screen {
       if (key !== settingsBuiltFor) {
         settingsBuiltFor = key;
         const config = structuredClone(lobby.config);
-        settingsEl.replaceChildren(
-          ...gameSettingsRows(config, (patch) => session.role === 'host' && session.setConfig(patch), {
-            readOnly: !isHost || lobby.status !== 'lobby',
-            multiplayer: true,
-            minPlayers: lobby.slots.length,
-          }),
+        keepFocus(settingsEl, () =>
+          settingsEl.replaceChildren(
+            ...gameSettingsRows(config, (patch) => session.role === 'host' && session.setConfig(patch), {
+              readOnly: !isHost || lobby.status !== 'lobby',
+              multiplayer: true,
+              minPlayers: lobby.slots.length,
+            }),
+          ),
         );
       }
     };
@@ -187,7 +193,9 @@ export function lobbyScreen(session: NetSession): Screen {
       if (e.code === 'Escape' && !(e.target instanceof HTMLInputElement)) void leave();
     };
     window.addEventListener('keydown', onKey);
+    const stopNav = enableKeyNav(root);
     return () => {
+      stopNav();
       clearTimeout(prefsTimer);
       for (const off of offs) off();
       window.removeEventListener('keydown', onKey);

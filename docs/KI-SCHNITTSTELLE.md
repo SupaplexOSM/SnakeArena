@@ -90,11 +90,29 @@ Statt einer Klasse reicht auch eine Funktion `def on_tick(state): ...` auf obers
 | `flood_fill(start, limit=None, passable=None)` | Größe des erreichbaren Raums |
 | `distance_map(starts, passable=None, max_dist=None)` | Breitensuche → `DistanceMap` (`dm[(x, y)]`, `-1` = unerreichbar) |
 | `territory(origins=None, max_dist=None)` | Voronoi: `{snake_id: Felder, die diese Schlange zuerst erreicht}` |
+| `regions()` | Zusammenhängende Bereiche freier Felder → `Regions` (siehe unten), einmal pro Tick berechnet |
 | `cells` | Rohdaten: Liste der Zellcodes, Index `y * width + x` |
 
 **Zellcodes** (`cell_code(x, y)` bzw. `cells`): `0` = leer, `1` = Arena-Wand, `2 + id` = Segment von Schlange `id`.
 
 `passable` ist eine Funktion `(x, y) -> bool`, mit der du selbst festlegst, welche Felder durchsucht werden (z. B. Spuren mitzählen, wenn du einen Schild hast).
+
+### `Regions` – abgeschlossene Bereiche
+
+`state.regions()` nummeriert alle freien Felder nach zusammenhängenden Bereichen. Das beantwortet schnell Fragen wie „Bin ich von allen Gegnern abgeschnitten?“ oder „Wie viel Platz liegt hinter dieser Wand?“.
+
+| Attribut / Methode | Bedeutung |
+|---|---|
+| `id_at(x, y)` | Nummer des Bereichs (`-1` = Feld belegt) |
+| `size_at(x, y)` | Größe des Bereichs, zu dem das Feld gehört |
+| `around(x, y)` | Nummern der Bereiche, die an ein Feld angrenzen – für Köpfe: wohin kann die Schlange fahren? |
+| `sizes`, `label`, `len(regions)` | Rohdaten: Größe pro Bereich, Nummer pro Feld (Index `y * width + x`), Anzahl Bereiche |
+
+```python
+reg = state.regions()
+mine = reg.around(*state.me.head)
+alone = all(not (mine & reg.around(*o.head)) for o in state.opponents)
+```
 
 ## `Snake`
 
@@ -150,8 +168,8 @@ Weitere Regeln:
 
 ```bash
 npm install
-npm run bench -- 20 meine_ki,cursorshot,wanderer   # 20 Headless-Spiele, Ergebnis + Rechenzeit
+npm run bench -- 20 meine_ki,claudopus,wanderer   # 20 Headless-Spiele, Ergebnis + Rechenzeit
 python3 -m unittest discover -s python/tests     # Tests der Python-API
 ```
 
-Dafür muss die Datei in `ais/` liegen (z. B. `ais/meine_ki.py`). Als Vorlage eignet sich [`ais/cursorshot.py`](../ais/cursorshot.py).
+Dafür muss die Datei in `ais/` liegen (z. B. `ais/meine_ki.py`). Als Vorlage eignet sich [`ais/claudopus.py`](../ais/claudopus.py).

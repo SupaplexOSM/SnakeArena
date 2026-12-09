@@ -12,6 +12,7 @@ import {
 import { LIMITS, normalizeConfig, type PlayerInit } from '../../engine';
 import { SNAKE_COLORS } from '../colors';
 import { h } from '../dom';
+import { enableKeyNav } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { cleanPlayerName, loadLocalSetup, playerRows, saveLocalSetup } from '../playerForm';
 import { formRow, gameSettingsRows } from '../settingsForm';
@@ -106,7 +107,7 @@ export const setupScreen: Screen = (root: HTMLElement, nav: Nav) => {
     while (setup.opponents.length < setup.bots) {
       setup.opponents.push(setup.opponents[setup.opponents.length - 1] ?? DEFAULT_AI_ID);
     }
-    // Nicht (mehr) auswählbare KIs, z. B. der frühere Trainingsbot, werden durch CursorShot ersetzt
+    // Nicht (mehr) auswählbare KIs, z. B. der frühere Trainingsbot, werden durch Claudopus ersetzt
     setup.opponents = setup.opponents.map((id) => (isSelectableAi(id) ? id : DEFAULT_AI_ID));
     opponentsEl.replaceChildren(
       ...Array.from({ length: setup.bots }, (_, i) =>
@@ -175,7 +176,9 @@ export const setupScreen: Screen = (root: HTMLElement, nav: Nav) => {
     if (e.code === 'Escape') nav.go(menuScreen);
   };
   window.addEventListener('keydown', onKey);
+  const stopNav = enableKeyNav(root);
   return () => {
+    stopNav();
     window.removeEventListener('keydown', onKey);
     // Änderungen auch ohne Start merken
     setup.name = cleanPlayerName(setup.name);

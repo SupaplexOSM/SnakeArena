@@ -28,6 +28,7 @@ Drehungen (relativ zur Fahrtrichtung): ``TURN_LEFT = -1``, ``STRAIGHT = 0``, ``T
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional, Union
 
@@ -36,7 +37,7 @@ __all__ = [
     "TURN_LEFT", "STRAIGHT", "TURN_RIGHT", "LEFT_TURN", "RIGHT_TURN",
     "EMPTY", "WALL", "TRAIL",
     "Action", "Bot", "GameInfo", "GameState", "Snake", "Effects",
-    "Projectile", "Extra", "SuddenDeath", "DistanceMap",
+    "Projectile", "Extra", "SuddenDeath", "DistanceMap", "Regions",
     "turn_dir", "opposite", "step_pos", "manhattan", "turn_towards", "normalize_action",
 ]
 
@@ -348,7 +349,59 @@ class DistanceMap:
         return len(self.visited)
 
 
+class Regions:
+    """
+    Zusammenhängende Bereiche freier Felder (Ergebnis von ``GameState.regions()``).
+
+    Jedes freie Feld gehört zu genau einem Bereich mit einer Nummer ``0 … len(regions) - 1``;
+    belegte Felder haben die Nummer ``-1``.
+    """
+
+    __slots__ = ("width", "height", "wrap", "label", "sizes")
+
+    def __init__(self, width: int, height: int, wrap: bool, label: list, sizes: list):
+        self.width = width
+        self.height = height
+        self.wrap = wrap
+        #: Bereichsnummer pro Feld (Index ``y * width + x``), -1 = belegt.
+        self.label = label
+        #: Anzahl Felder pro Bereich.
+        self.sizes = sizes
+
+    def __len__(self) -> int:
+        return len(self.sizes)
+
+    def id_at(self, x: int, y: int) -> int:
+        """Nummer des Bereichs, zu dem (x, y) gehört, oder -1 (belegt bzw. außerhalb)."""
+        if self.wrap:
+            x %= self.width
+            y %= self.height
+        elif not (0 <= x < self.width and 0 <= y < self.height):
+            return -1
+        return self.label[y * self.width + x]
+
+    def size_at(self, x: int, y: int) -> int:
+        """Größe des Bereichs, zu dem (x, y) gehört (0 für belegte Felder)."""
+        r = self.id_at(x, y)
+        return self.sizes[r] if r >= 0 else 0
+
+    def around(self, x: int, y: int) -> set:
+        """
+        Nummern aller Bereiche, die an (x, y) angrenzen – praktisch für Köpfe: Welche Bereiche
+        kann eine Schlange im nächsten Zug betreten? Zwei Köpfe teilen sich einen Bereich, wenn
+        sich die Mengen überschneiden.
+        """
+        result = set()
+        for d in DIRECTIONS:
+            r = self.id_at(x + DX[d], y + DY[d])
+            if r >= 0:
+                result.add(r)
+        return result
+
+
 Passable = Callable[[int, int], bool]
+
+_FREE_RUN = re.compile(b"\\x00+")
 
 # Nachbartabellen pro (Breite, Höhe, durchlässig): vier Listen links/rechts/oben/unten mit dem
 # Index des Nachbarfelds oder -1, wenn es keinen gibt (Rand ohne Durchlass).
@@ -399,6 +452,7 @@ class GameState:
         self.sudden_death = SuddenDeath(**raw["sudden_death"])
         self._heads: Optional[dict] = None
         self._segments: Optional[dict] = None
+        self._regions: Optional[Regions] = None
         self._nb = _neighbor_table(self.width, self.height, self.wrap)
 
     # --- Schlangen ---------------------------------------------------------
@@ -594,6 +648,86 @@ class GameState:
                     dist[j] = d
                     queue.append(j)
         return DistanceMap(w, h, dist, queue)
+
+    def regions(self) -> Regions:
+        """
+        Teilt alle freien Felder in zusammenhängende Bereiche auf (einmal pro Tick berechnet).
+        Damit lässt sich schnell prüfen, ob man von Gegnern abgeschnitten ist
+        (``regions.around(*me.head) & regions.around(*opp.head)``) und wie groß ein Bereich ist.
+        """
+        if self._regions is None:
+            self._regions = self._compute_regions()
+        return self._regions
+
+    def _compute_regions(self) -> Regions:
+        # Zeilenweise: freie Läufe per Regex finden (schnell), überlappende Läufe benachbarter
+        # Zeilen per Union-Find verbinden. Nummern in Lesereihenfolge des ersten Felds.
+        w, h = self.width, self.height
+        cells = self.cells
+        try:
+            buf = bytes(cells)
+        except ValueError:  # Zellcodes >= 256 (mehr als 254 Schlangen)
+            buf = bytes(0 if c == 0 else 1 for c in cells)
+        parent: list = []
+
+        def find(a: int) -> int:
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+
+        def union(a: int, b: int) -> None:
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                if ra < rb:
+                    parent[rb] = ra
+                else:
+                    parent[ra] = rb
+
+        def link(prev: list, cur: list) -> None:
+            i = j = 0
+            while i < len(prev) and j < len(cur):
+                pa, pb, pid = prev[i]
+                ca, cb, cid = cur[j]
+                if pa < cb and ca < pb:
+                    union(pid, cid)
+                if pb < cb:
+                    i += 1
+                else:
+                    j += 1
+
+        rows = []
+        prev: list = []
+        finditer = _FREE_RUN.finditer
+        for y in range(h):
+            base = y * w
+            cur = []
+            for m in finditer(buf, base, base + w):
+                rid = len(parent)
+                parent.append(rid)
+                cur.append((m.start() - base, m.end() - base, rid))
+            if self.wrap and len(cur) > 1 and cur[0][0] == 0 and cur[-1][1] == w:
+                union(cur[0][2], cur[-1][2])
+            link(prev, cur)
+            rows.append(cur)
+            prev = cur
+        if self.wrap and h > 1:
+            link(rows[-1], rows[0])
+
+        label = [-1] * (w * h)
+        sizes: list = []
+        number: dict = {}
+        for y, cur in enumerate(rows):
+            base = y * w
+            for a, b, rid in cur:
+                root = find(rid)
+                r = number.get(root)
+                if r is None:
+                    r = number[root] = len(sizes)
+                    sizes.append(0)
+                label[base + a:base + b] = [r] * (b - a)
+                sizes[r] += b - a
+        return Regions(w, h, self.wrap, label, sizes)
 
     def territory(self, origins: Optional[dict] = None, max_dist: Optional[int] = None) -> dict:
         """

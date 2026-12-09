@@ -19,8 +19,11 @@ export function buildRecord(
   state: GameState,
   bots: Map<number, BotRunInfo>,
   hashes: Map<string, string> = new Map(),
+  /** Statistik-Kennung menschlicher Spieler je Schlangen-ID (z. B. `player:ALEX`). */
+  humans: Map<number, string> = new Map(),
 ): GameRecord {
   const placements = computeResults(state);
+  const aborted = state.status !== 'over';
   return {
     id,
     time,
@@ -28,11 +31,12 @@ export function buildRecord(
     seed: state.seed,
     ticks: state.tick,
     config: state.config,
+    ...(aborted ? { aborted: true } : {}),
     players: state.snakes.map((s) => {
       const p = placements.find((pl) => pl.id === s.id)!;
       const bot = bots.get(s.id);
       return {
-        ai: s.kind === 'human' ? 'human' : (s.aiId ?? 'unknown'),
+        ai: s.kind === 'human' ? (humans.get(s.id) ?? 'human') : (s.aiId ?? 'unknown'),
         aiHash: s.aiId ? hashes.get(s.aiId) : undefined,
         name: s.name,
         color: s.color,
@@ -59,6 +63,7 @@ export function buildRecord(
         errors: bot?.errors ?? 0,
         lastError: bot?.lastError ? bot.lastError.slice(0, 200) : null,
         avgMs: bot?.avgMs ?? 0,
+        ...(aborted && s.alive ? { unfinished: true } : {}),
       };
     }),
   };

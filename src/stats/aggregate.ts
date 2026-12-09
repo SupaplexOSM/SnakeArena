@@ -1,4 +1,5 @@
 import { EXTRA_TYPES, type ExtraType } from '../engine';
+import { isHumanId } from './profiles';
 import type { GameRecord } from './types';
 
 /** Kopf-an-Kopf-Bilanz gegen eine andere KI. */
@@ -92,7 +93,10 @@ function emptyAi(id: string, name: string): AiStats {
 
 const DAILY_KEEP = 90;
 
-/** Addiert ein Spiel zur Statistik (verändert `agg`). Menschen werden nicht gewertet. */
+/**
+ * Addiert ein Spiel zur Statistik (verändert `agg`). Menschen ohne Profil (`human`) und Spieler mit
+ * nicht endgültigem Ergebnis (abgebrochene Spiele) werden nicht gewertet.
+ */
 export function addGame(agg: AggregateFile, game: GameRecord): void {
   agg.totalGames++;
   agg.totalTicks += game.ticks;
@@ -101,12 +105,12 @@ export function addGame(agg: AggregateFile, game: GameRecord): void {
   const day = game.time.slice(0, 10);
 
   game.players.forEach((p, i) => {
-    if (p.ai === 'human') return;
+    if (p.ai === 'human' || p.unfinished) return;
     const s = (agg.ais[p.ai] ??= emptyAi(p.ai, p.name));
-    s.name = p.name.replace(/\s+\d+$/, '') || s.name;
+    s.name = (isHumanId(p.ai) ? p.name : p.name.replace(/\s+\d+$/, '')) || s.name;
     s.games++;
     s.winPercentSum += p.winPercent;
-    if (p.rank === 1) s.wins++;
+    if (p.rank === 1 && n > 1) s.wins++; // allein gibt es keinen Sieg
     const pl = (s.placements[String(n)] ??= new Array(n).fill(0));
     pl[p.rank - 1] = (pl[p.rank - 1] ?? 0) + 1;
     s.survivedTicksSum += p.survivedTicks;
@@ -170,9 +174,12 @@ export function summarize(s: AiStats) {
   };
 }
 
-/** Rangliste nach durchschnittlichem Sieg-Prozentwert. */
-export function ranking(agg: AggregateFile, minGames = 1): AiStats[] {
+export type RankingFilter = 'all' | 'ai' | 'human';
+
+/** Rangliste nach durchschnittlichem Sieg-Prozentwert, optional nur KIs oder nur Menschen. */
+export function ranking(agg: AggregateFile, minGames = 1, filter: RankingFilter = 'all'): AiStats[] {
   return Object.values(agg.ais)
     .filter((s) => s.games >= minGames)
+    .filter((s) => filter === 'all' || (filter === 'human') === isHumanId(s.id))
     .sort((a, b) => b.winPercentSum / b.games - a.winPercentSum / a.games);
 }

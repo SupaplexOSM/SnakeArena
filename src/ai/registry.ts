@@ -13,7 +13,7 @@ export interface AiDef {
 
 /** Nicht-Python-Bot (TypeScript), u. a. für das Attract-Mode-Menü. */
 export const TRAINING_BOT_ID = 'training-bot';
-export const DEFAULT_AI_ID = 'cursorshot';
+export const DEFAULT_AI_ID = 'claudopus';
 
 const repoFiles = import.meta.glob('../../ais/*.py', { query: '?raw', import: 'default', eager: true }) as Record<
   string,

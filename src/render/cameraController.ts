@@ -1,12 +1,16 @@
 import type { GameState } from '../engine';
+import { headMotion } from './motion';
 import { fitCamera, type Camera } from './camera';
+
+/** Fangradius für Klicks auf einen Kopf in Bildschirmpixeln. */
+const HEAD_PICK_PX = 48;
 
 /**
  * Freie Kamera für Zuschauer:
  * - Ziehen mit Maus/Finger verschiebt die Ansicht
  * - Mausrad (bzw. +/−) zoomt zur Mausposition hin
- * - Klick auf einen Kopf (oder ein Nachbarfeld) folgt dieser Schlange; Zoomen bleibt möglich,
- *   Ziehen löst die Verfolgung
+ * - Klick auf oder nahe einen Kopf folgt dieser Schlange (Fangradius wächst beim Herauszoomen);
+ *   Zoomen bleibt möglich, Ziehen löst die Verfolgung
  * - Doppelklick bzw. Taste F zeigt wieder das ganze Feld
  */
 export class CameraController {
@@ -87,7 +91,7 @@ export class CameraController {
   }
 
   /** Pro Frame aufrufen: Kamera an Fenstergröße bzw. verfolgte Schlange anpassen. `dt` in ms. */
-  update(viewW: number, viewH: number, dt = 16): Camera {
+  update(viewW: number, viewH: number, dt = 16, now = performance.now()): Camera {
     if (!this.state) return this.camera;
     const { width: w, height: h, wrap } = this.state.grid;
     if (this.fitted) {
@@ -99,8 +103,10 @@ export class CameraController {
       if (s) {
         // Weich nachführen – zeitbasiert, damit es auch bei wenigen Frames mitkommt.
         const k = 1 - Math.exp(-dt / 70);
-        let dx = s.x + 0.5 - this.camera.cx;
-        let dy = s.y + 0.5 - this.camera.cy;
+        // Ziel ist der gleitende Kopf, nicht die springende Kopfzelle – sonst ruckelt das Bild.
+        const m = headMotion(this.state, s.id, now);
+        let dx = m.x + 0.5 - this.camera.cx;
+        let dy = m.y + 0.5 - this.camera.cy;
         if (wrap) {
           // Über den Rand hinweg den kürzeren Weg nehmen.
           dx -= Math.round(dx / w) * w;
@@ -184,28 +190,29 @@ export class CameraController {
     this.drag = null;
     this.canvas.style.cursor = 'grab';
     if (!drag || drag.moved || !this.state) return;
-    // Klick: Kopf auf diesem Feld oder einem Nachbarfeld?
+    // Klick: nächster Kopf innerhalb des Fangradius. Der Radius ist in Bildschirmpixeln fest
+    // (weit herausgezoomt also mehrere Felder), nah herangezoomt mindestens 1,5 Felder.
     const p = this.local(e);
     const cell = this.screenToCell(p.x, p.y);
-    let cx = Math.floor(cell.x);
-    let cy = Math.floor(cell.y);
     const { width: w, height: h, wrap } = this.state.grid;
-    if (wrap) {
-      // Klick in eine Feldkopie: auf das Originalfeld abbilden
-      cx = ((cx % w) + w) % w;
-      cy = ((cy % h) + h) % h;
-    }
+    const radius = Math.max(HEAD_PICK_PX / this.camera.scale, 1.5);
+    const now = performance.now();
     let best: { id: number; d: number } | null = null;
     for (const s of this.state.snakes) {
       if (!s.alive) continue;
-      let ddx = Math.abs(s.x - cx);
-      let ddy = Math.abs(s.y - cy);
+      // Gezeichnete (gleitende) Kopfposition, Mitte des Feldes
+      const m = headMotion(this.state, s.id, now);
+      let ddx = Math.abs(m.x + 0.5 - cell.x);
+      let ddy = Math.abs(m.y + 0.5 - cell.y);
       if (wrap) {
+        // Klick in eine Feldkopie zählt wie im Originalfeld
+        ddx %= w;
+        ddy %= h;
         ddx = Math.min(ddx, w - ddx);
         ddy = Math.min(ddy, h - ddy);
       }
-      const d = Math.max(ddx, ddy);
-      if (d <= 1 && (!best || d < best.d)) best = { id: s.id, d };
+      const d = Math.hypot(ddx, ddy);
+      if (d <= radius && (!best || d < best.d)) best = { id: s.id, d };
     }
     if (best) this.follow(best.id);
   }

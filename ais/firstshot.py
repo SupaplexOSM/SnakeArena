@@ -1,10 +1,10 @@
 """
-CursorShot – Beispiel-KI für Snake Arena.
+FirstShot – Beispiel-KI für Snake Arena.
 
 Strategie in Kürze:
 
 1. **Raum bewerten:** Für jede der drei Fahrtoptionen wird gezählt, wie viel freier Raum dahinter
-   erreichbar ist (Flood-Fill) und wie viel davon CursorShot vor den Gegnern erreicht
+   erreichbar ist (Flood-Fill) und wie viel davon FirstShot vor den Gegnern erreicht
    (Voronoi-Territorium). Mehr eigenes Gebiet = besser.
 2. **Gefahren meiden:** Felder, auf die ein Gegnerkopf im nächsten Tick fahren kann, die Flugbahn
    von Heavy-Projektilen und Felder, die Sudden Death gleich schließt, werden stark bestraft.
@@ -13,7 +13,7 @@ Strategie in Kürze:
    (mit Triple Shot auch mehrere Wände hintereinander).
 4. **Heavy Shot als Waffe:** Steht ein ungeschützter Gegnerkopf in der Schusslinie und kann nicht
    rechtzeitig ausweichen, wird gefeuert.
-5. **Extras:** Erreichbare Extras, die CursorShot vor allen anderen erreicht, ziehen an.
+5. **Extras:** Erreichbare Extras, die FirstShot vor allen anderen erreicht, ziehen an.
 6. **Nitro:** Jede Richtung wird auch mit Nitro (zwei Felder weit) bewertet. Weil Nitro knapp
    ist, lohnt es sich nur bei deutlichem Vorteil – etwa um einem Gegner zuvorzukommen und ihm
    den Weg abzuschneiden, ein Extra zuerst zu erreichen oder einer Falle zu entkommen.
@@ -38,9 +38,9 @@ NITRO_START_COST = 30  # Nitro einschalten muss sich lohnen
 NITRO_KEEP_COST = 5  # laufendes Nitro weiterzunutzen kostet weniger
 
 
-class CursorShot(Bot):
-    name = "CursorShot"
-    author = "Snake Arena"
+class FirstShot(Bot):
+    name = "FirstShot"
+    author = "Claude Agent"
 
     def on_start(self, game):
         self.speed = game.rules.get("projectileSpeed", 2)

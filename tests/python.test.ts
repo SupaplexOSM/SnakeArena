@@ -45,7 +45,7 @@ describe('Headless-Spiele mit allen KIs', () => {
   afterAll(() => py.close());
 
   it(`findet KIs in ais/ (${allAis.join(', ')})`, () => {
-    expect(allAis).toContain('cursorshot');
+    expect(allAis).toContain('claudopus');
     expect(allAis.length).toBeGreaterThanOrEqual(3);
   });
 
@@ -54,7 +54,7 @@ describe('Headless-Spiele mit allen KIs', () => {
       const res = await playHeadless(
         py,
         { width: 48, height: 36, extras: 'frequent', suddenDeath: { enabled: true, startSeconds: 60 } },
-        [...allAis, 'cursorshot'].map((aiId) => ({ aiId })),
+        [...allAis, 'claudopus'].map((aiId) => ({ aiId })),
         seed,
       );
       expect(res.state.status).toBe('over');
@@ -68,7 +68,7 @@ describe('Headless-Spiele mit allen KIs', () => {
 
   it('Replays: gleicher Seed + aufgezeichnete Aktionen ergeben dasselbe Spiel', async () => {
     const config = { width: 40, height: 30, extras: 'frequent' as const };
-    const res = await playHeadless(py, config, [{ aiId: 'cursorshot' }, { aiId: 'wanderer' }], 42);
+    const res = await playHeadless(py, config, [{ aiId: 'claudopus' }, { aiId: 'wanderer' }], 42);
     const replay = createGame(
       config,
       res.state.snakes.map((s) => ({ name: s.name, color: s.color, kind: 'ai' as const, aiId: s.aiId })),

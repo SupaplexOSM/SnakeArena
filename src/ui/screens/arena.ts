@@ -1,4 +1,5 @@
 import { AiDriver } from '../../ai/driver';
+import { markTick } from '../../render/motion';
 import { preloadPython } from '../../ai/pythonPool';
 import { displayNames, selectableAis, type AiDef } from '../../ai/registry';
 import {
@@ -14,6 +15,7 @@ import {
 import { TickClock } from '../../game/tickClock';
 import { CameraController } from '../../render/cameraController';
 import { playEventSounds } from '../../audio/eventSounds';
+import { gameIntensity } from '../../audio/intensity';
 import { music, toggleAllAudio } from '../../audio/music';
 import { spawnEventEffects } from '../../render/fx';
 import { Renderer } from '../../render/renderer';
@@ -23,6 +25,7 @@ import { openReplay } from '../../stats/replay';
 import type { Replay, ReplayIndexEntry } from '../../stats/types';
 import { SNAKE_COLORS } from '../colors';
 import { formatTime, h } from '../dom';
+import { enableKeyNav, radioGroup } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { getPrefs, load, save, setPrefs } from '../storage';
 import { menuScreen } from './menu';
@@ -78,7 +81,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
 
     // --- Bedienleiste ---------------------------------------------------------
     const seg = <T extends string | number>(options: [T, string][], get: () => T, set: (v: T) => void) => {
-      const el = h('div', { class: 'segmented' });
+      const el = radioGroup(h('div', { class: 'segmented' }));
       const render = () =>
         el.replaceChildren(
           ...options.map(([v, label]) =>
@@ -231,6 +234,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         actions = state.snakes.map((s) => (s.alive ? ai.get(s.id) : undefined));
       }
       const ev = step(state, actions);
+      markTick(state, state.config.tickMs / settings.speed);
       spawnEventEffects(renderer.particles, state, ev);
       playEventSounds(ev, state, null, {
         camera: camera.camera,
@@ -445,6 +449,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       }
     };
     window.addEventListener('keydown', onKey);
+    const stopNav = enableKeyNav(root.querySelector<HTMLElement>('.arena-hud')!);
 
     let raf = 0;
     let last = performance.now();
@@ -456,6 +461,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       if (current) {
         const prefs = getPrefs();
         timeEl.textContent = formatTime(current.state.tick * current.state.config.tickMs);
+        music.setIntensity(gameIntensity(current.state));
         // Nitro-Anzeigen der Spielerliste
         const nitroMax = Math.max(1, current.state.timing.nitroMax);
         for (const el of playersEl.querySelectorAll<HTMLElement>('.arena-nitro-fill')) {
@@ -465,11 +471,10 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
           el.classList.toggle('active', s.alive && s.nitroActive);
         }
         renderer.render(current.state, {
-          camera: camera.update(renderer.cssWidth, renderer.cssHeight, dt),
+          camera: camera.update(renderer.cssWidth, renderer.cssHeight, dt, now),
           showNames: prefs.showNames,
           glow: prefs.glow,
           time: now,
-          highlightId: camera.followId ?? undefined,
         });
       }
       raf = requestAnimationFrame(frame);
@@ -488,6 +493,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       cancelAnimationFrame(raf);
       music.play('menu');
       camera.dispose();
+      stopNav();
       window.removeEventListener('keydown', onKey);
     };
   };

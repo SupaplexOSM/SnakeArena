@@ -303,11 +303,17 @@ input[type='range'] {
   cursor: pointer;
   padding: 0;
 }
-.swatch.selected,
-.swatch:focus-visible {
+.swatch.selected {
   outline: 2px solid #fff;
   outline-offset: 2px;
   box-shadow: 0 0 10px currentColor;
+}
+/* Tastaturfokus: gelber Rahmen, unabhängig von der Auswahl erkennbar */
+.swatch:focus-visible {
+  outline: 2px solid var(--yellow);
+  outline-offset: 3px;
+  box-shadow: 0 0 10px currentColor;
+  transform: scale(1.15);
 }
 
 .segmented {
@@ -338,6 +344,32 @@ input[type='range'] {
 .seg.selected:hover,
 .seg.selected:focus-visible {
   color: #000;
+}
+/* Tastaturfokus in Segment-Gruppen: ganze Gruppe gelb mit Glow (wie bei Buttons), dazu ein
+   kräftiger Rahmen um das fokussierte Feld – auch wenn es das gewählte (magenta) ist. */
+.segmented:has(.seg:focus-visible) {
+  border-color: var(--yellow);
+  box-shadow: 0 0 12px rgba(255, 230, 0, 0.45);
+}
+.seg:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 3px solid var(--yellow);
+  outline-offset: -3px;
+  text-shadow: 0 0 8px var(--yellow);
+}
+.seg.selected:focus-visible {
+  text-shadow: none;
+}
+
+/* Tastaturfokus für übrige Bedienelemente */
+input[type='range']:focus-visible,
+input[type='checkbox']:focus-visible,
+.chip-remove:focus-visible,
+.arena-player:focus-visible,
+.results tr.clickable:focus-visible {
+  outline: 2px solid var(--yellow);
+  outline-offset: 2px;
 }
 
 /* ---------- Spiel ---------- */
@@ -900,6 +932,95 @@ input[type='range'] {
 .game-error {
   color: #ff3b3b;
 }
+.stats-games {
+  max-width: none;
+  max-height: none;
+  margin-top: 16px;
+}
+.stats-games .panel-title {
+  text-align: left;
+  font-size: 14px;
+}
+.ranking-filter {
+  margin-bottom: 12px;
+}
+.human-mark {
+  color: var(--yellow);
+}
+.game-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: flex-end;
+  margin-bottom: 10px;
+}
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+}
+.filter-with {
+  flex: 1 1 280px;
+}
+.filter-label {
+  font-size: 7px;
+  color: var(--yellow);
+  text-transform: uppercase;
+}
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.filter-chips .select {
+  width: auto;
+  min-width: 140px;
+}
+.game-player {
+  margin-right: 12px;
+  white-space: nowrap;
+}
+.game-player small {
+  color: var(--muted);
+  font-size: 7px;
+}
+.game-player.winner::before {
+  content: '★ ';
+  color: var(--yellow);
+}
+.game-player.hl {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.game-tag {
+  font-size: 7px;
+  color: var(--magenta);
+  border: 1px solid currentColor;
+  padding: 2px 4px;
+}
+.profile-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.profile-row .select {
+  flex: 1;
+  min-width: 140px;
+  width: auto;
+}
+.profile-new {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.profile-new .input {
+  width: 180px;
+}
 @media (max-width: 1100px) {
   .stats-grid {
     grid-template-columns: 1fr;
@@ -1033,11 +1154,6 @@ input[type='range'] {
   color: #ff6b6b;
   font-size: 9px;
 }
-.mp-hint {
-  display: block;
-  margin-top: 16px;
-  line-height: 1.8;
-}
 .lobby-slots {
   display: flex;
   flex-direction: column;
@@ -1093,6 +1209,16 @@ input[type='range'] {
 }
 .help-panel p {
   margin: 0 0 10px;
+}
+.help-link {
+  color: var(--cyan);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.help-link:hover,
+.help-link:focus-visible {
+  color: var(--yellow);
+  outline: none;
 }
 .help-keys td {
   font-size: 8px;

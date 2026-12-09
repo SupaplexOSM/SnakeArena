@@ -1,10 +1,11 @@
 import { TrainingBot } from '../../ai/builtin/trainingBot';
-import { createGame, randomSeed, step, type GameState } from '../../engine';
+import { createGame, randomSeed, step, type Action, type GameState } from '../../engine';
 import { fitCamera } from '../../render/camera';
 import { spawnEventEffects } from '../../render/fx';
 import { Renderer } from '../../render/renderer';
 import { SNAKE_COLORS } from '../colors';
-import { enableArrowNav, h } from '../dom';
+import { h } from '../dom';
+import { enableKeyNav } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { getPrefs } from '../storage';
 import { arenaScreen } from './arena';
@@ -13,6 +14,9 @@ import { multiplayerScreen } from './multiplayer';
 import { optionsScreen } from './options';
 import { setupScreen } from './setup';
 import { statsScreen } from './stats';
+
+/** Wahrscheinlichkeit pro Tick und Schlange für einen zusätzlichen Schuss im Hintergrund (≈ alle 2–3 s). */
+const DEMO_SHOT_CHANCE = 0.03;
 
 /** Titelbildschirm mit „Attract Mode“: im Hintergrund spielen Bots gegeneinander. */
 export const menuScreen: Screen = (root: HTMLElement, nav: Nav) => {
@@ -41,12 +45,12 @@ export const menuScreen: Screen = (root: HTMLElement, nav: Nav) => {
         h('h1', { class: 'title' }, h('span', { class: 'title-snake' }, 'SNAKE'), h('span', { class: 'title-arena' }, 'ARENA')),
         h('p', { class: 'blink press-start' }, 'PRESS ENTER'),
         menu,
-        h('p', { class: 'footer' }, 'v0.1 · Pfeiltasten / WASD · Enter'),
+        h('p', { class: 'footer' }, 'v0.2'),
       ),
     ),
   );
   start.focus();
-  const stopNav = enableArrowNav(menu);
+  const stopNav = enableKeyNav(menu, { wrap: true, wasd: true });
 
   // Attract Mode
   const renderer = new Renderer(canvas);
@@ -69,6 +73,16 @@ export const menuScreen: Screen = (root: HTMLElement, nav: Nav) => {
     return g;
   }
 
+  /** Bot-Zug plus gelegentliche „Show-Schüsse“, damit im Hintergrund mehr los ist. */
+  function demoAction(id: number): Action {
+    const action = bots[id]!.act(game, id);
+    const s = game.snakes[id]!;
+    if (!action.shoot && s.shootCooldown === 0 && s.burstLeft === 0 && Math.random() < DEMO_SHOT_CHANCE) {
+      return { ...action, shoot: true };
+    }
+    return action;
+  }
+
   const frame = (now: number) => {
     const dt = Math.min(100, now - last);
     last = now;
@@ -76,7 +90,7 @@ export const menuScreen: Screen = (root: HTMLElement, nav: Nav) => {
     while (acc >= 70) {
       acc -= 70;
       if (game.status === 'running') {
-        const ev = step(game, game.snakes.map((s) => (s.alive ? bots[s.id]!.act(game, s.id) : undefined)));
+        const ev = step(game, game.snakes.map((s) => (s.alive ? demoAction(s.id) : undefined)));
         spawnEventEffects(renderer.particles, game, ev);
         if (ev.gameOver) restartAt = now + 1500;
       } else if (now >= restartAt) {

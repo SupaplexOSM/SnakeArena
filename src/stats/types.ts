@@ -2,7 +2,10 @@ import type { DeathCause, ExtraType, GameConfig } from '../engine';
 
 /** Ergebnis einer Schlange in einem Spiel. */
 export interface PlayerRecord {
-  /** KI-Kennung (Dateiname in ais/ bzw. `upload:…`), bei Menschen `human`. */
+  /**
+   * KI-Kennung (Dateiname in ais/ bzw. `upload:…`), bei Menschen mit Profil `player:<NAME>`,
+   * sonst `human`.
+   */
   ai: string;
   /** Kurzer Hash des KI-Quelltexts (erkennt neue Versionen). */
   aiHash?: string;
@@ -32,6 +35,8 @@ export interface PlayerRecord {
   /** Letzte Fehlermeldung der KI in diesem Spiel (gekürzt). */
   lastError?: string | null;
   avgMs: number;
+  /** Lebte noch, als das Spiel abgebrochen wurde: Ergebnis nicht endgültig, wird nicht gewertet. */
+  unfinished?: boolean;
 }
 
 /** Ein abgeschlossenes Spiel. Reihenfolge von `players` = Schlangen-ID. */
@@ -44,6 +49,8 @@ export interface GameRecord {
   ticks: number;
   config: GameConfig;
   players: PlayerRecord[];
+  /** Vorzeitig beendet (z. B. Neustart nach dem eigenen Ausscheiden). */
+  aborted?: boolean;
 }
 
 /**

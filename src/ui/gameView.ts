@@ -1,5 +1,7 @@
 import { computeResults, suddenDeathInfo, type DeathCause, type GameState, type TickEvents } from '../engine';
+import { markTick } from '../render/motion';
 import { playEventSounds } from '../audio/eventSounds';
+import { gameIntensity } from '../audio/intensity';
 import { music, toggleAllAudio } from '../audio/music';
 import { sfx } from '../audio/sfx';
 import { fitCamera } from '../render/camera';
@@ -7,6 +9,7 @@ import { CameraController } from '../render/cameraController';
 import { EXTRA_COLORS, EXTRA_LABELS, spawnEventEffects } from '../render/fx';
 import { Renderer } from '../render/renderer';
 import { formatTime, h } from './dom';
+import { enableKeyNav } from './keyNav';
 import { getPrefs, setPrefs } from './storage';
 
 export const CAUSE_TEXT: Record<DeathCause, string> = {
@@ -18,6 +21,9 @@ export const CAUSE_TEXT: Record<DeathCause, string> = {
   suddendeath: 'Sudden Death',
   left: 'Verlassen',
 };
+
+/** So lange nach Spielende ignoriert das Ergebnis-Menü die Pfeiltasten. */
+export const RESULTS_ARM_MS = 500;
 
 export interface ResultButton {
   label: string;
@@ -59,6 +65,7 @@ export class GameView {
   private last = performance.now();
   private lastEffects = '';
   private lastSd = '';
+  private stopResultsNav: (() => void) | null = null;
 
   constructor(container: HTMLElement, help: string) {
     this.statsEl = h(
@@ -117,6 +124,7 @@ export class GameView {
   /** Effekte und Anzeigen für die Ereignisse eines Ticks. */
   tickEvents(ev: TickEvents): void {
     if (!this.state) return;
+    markTick(this.state, this.state.config.tickMs);
     spawnEventEffects(this.renderer.particles, this.state, ev);
     playEventSounds(ev, this.state, this.humanId, {
       camera: this.camera.camera,
@@ -220,10 +228,15 @@ export class GameView {
     );
     this.overEl.classList.remove('hidden');
     (btns.find((_, i) => buttons[i]!.primary) ?? btns[0])?.focus();
+    // Pfeiltasten erst nach einer kurzen Sperre: sie gehören evtl. noch zum gerade beendeten Spiel
+    this.stopResultsNav?.();
+    this.stopResultsNav = enableKeyNav(this.overEl, { armDelayMs: RESULTS_ARM_MS });
   }
 
   hideResults(): void {
     this.overEl.classList.add('hidden');
+    this.stopResultsNav?.();
+    this.stopResultsNav = null;
   }
 
   /** Ansichts-Tasten (Namen, Glow, CRT, Kamera). Gibt `true` zurück, wenn behandelt. */
@@ -245,7 +258,11 @@ export class GameView {
         this.camera.fit();
         return true;
       case 'KeyK':
-        if (this.humanId !== null) this.camera.follow(this.humanId);
+        // Wechselt zwischen eigener Schlange und Übersicht
+        if (this.humanId !== null) {
+          if (this.camera.followId === this.humanId) this.camera.fit();
+          else this.camera.follow(this.humanId);
+        }
         return true;
       case 'Equal':
       case 'NumpadAdd':
@@ -261,6 +278,7 @@ export class GameView {
 
   private updateHud(): void {
     const state = this.state!;
+    music.setIntensity(gameIntensity(state));
     this.timeEl.textContent = formatTime(state.tick * state.config.tickMs);
     const me = this.humanId !== null ? state.snakes[this.humanId] : undefined;
     const alive = !!me?.alive;
@@ -317,17 +335,17 @@ export class GameView {
       this.updateHud();
       const prefs = getPrefs();
       this.renderer.render(this.state, {
-        camera: this.camera.update(this.renderer.cssWidth, this.renderer.cssHeight, dt),
+        camera: this.camera.update(this.renderer.cssWidth, this.renderer.cssHeight, dt, now),
         showNames: prefs.showNames,
         glow: prefs.glow,
         time: now,
-        highlightId: this.humanId ?? undefined,
       });
     }
     this.raf = requestAnimationFrame(this.frame);
   };
 
   dispose(): void {
+    this.stopResultsNav?.();
     music.play('menu');
     cancelAnimationFrame(this.raf);
     this.camera.dispose();

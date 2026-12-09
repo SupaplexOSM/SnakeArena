@@ -236,6 +236,11 @@ describe('Ergebnisse', () => {
     expect(r[0]!.survivedTicks).toBe(100);
   });
 
+  it('gibt Solo-Spielern 0 %', () => {
+    const r = finish([30]);
+    expect(r.map((p) => [p.rank, p.winPercent])).toEqual([[1, 0]]);
+  });
+
   it('verteilt 0–33–67–100 % bei 4 Spielern', () => {
     const r = finish([5, 20, 30, null]);
     expect(r.map((p) => Math.round(p.winPercent))).toEqual([100, 67, 33, 0]);

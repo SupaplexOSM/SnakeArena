@@ -1,6 +1,7 @@
 import { getDirectory, hostGame, joinGame } from '../../net/active';
 import type { DirectoryEntry } from '../../net/protocol';
 import { h } from '../dom';
+import { enableKeyNav, keepFocus } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { cleanPlayerName, loadLocalSetup, playerRows, saveLocalSetup } from '../playerForm';
 import { lobbyScreen } from './lobby';
@@ -32,7 +33,7 @@ export const multiplayerScreen: Screen = (root: HTMLElement, nav: Nav) => {
     statusEl.textContent = games.length
       ? `${games.length} offene${games.length === 1 ? 's Spiel' : ' Spiele'}`
       : 'Keine offenen Spiele gefunden – eröffne selbst eins!';
-    listEl.replaceChildren(
+    keepFocus(listEl, () => listEl.replaceChildren(
       ...games.map((g) => {
         const full = g.players >= g.max;
         const joinable = !full && (g.status === 'lobby' || g.lateJoin);
@@ -60,7 +61,7 @@ export const multiplayerScreen: Screen = (root: HTMLElement, nav: Nav) => {
           ),
         );
       }),
-    );
+    ));
   };
 
   const hostBtn = h(
@@ -95,16 +96,11 @@ export const multiplayerScreen: Screen = (root: HTMLElement, nav: Nav) => {
         statusEl,
         listEl,
         errorEl,
-        h(
-          'p',
-          { class: 'hint mp-hint' },
-          'Spiele laufen direkt zwischen den Browsern (WebRTC). Für den Verbindungsaufbau werden öffentliche Relays genutzt; dabei werden Spielname und Spielernamen übertragen.',
-        ),
         h('div', { class: 'panel-actions' }, h('button', { class: 'btn', onclick: () => nav.go(menuScreen) }, 'Zurück')),
       ),
     ),
   );
-  player.nameInput.focus();
+  player.focusEl.focus();
 
   void getDirectory()
     .then((dir) => {
@@ -124,8 +120,10 @@ export const multiplayerScreen: Screen = (root: HTMLElement, nav: Nav) => {
     if (e.code === 'Escape') nav.go(menuScreen);
   };
   window.addEventListener('keydown', onKey);
+  const stopNav = enableKeyNav(root);
   return () => {
     disposed = true;
+    stopNav();
     unsubscribe?.();
     window.removeEventListener('keydown', onKey);
   };
