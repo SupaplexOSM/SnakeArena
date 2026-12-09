@@ -1,0 +1,155 @@
+import { workerTimers } from '../../game/workerTimer';
+import { leaveSession } from '../../net/active';
+import type { NetSession } from '../../net/clientSession';
+import { CAUSE_TEXT, GameView } from '../gameView';
+import type { Nav, Screen } from '../nav';
+import { alertBanner, lobbyScreen } from './lobby';
+import { multiplayerScreen } from './multiplayer';
+import { COUNTDOWN_MS, PLAY_HELP } from './play';
+
+/**
+ * Mehrspieler-Spiel. Der Host tickt das Spiel nach dem Countdown, Clients zeigen die empfangenen
+ * Ticks an. Eingaben gehen über die Sitzung an den Host.
+ */
+export function netGameScreen(session: NetSession): Screen {
+  return (root: HTMLElement, nav: Nav) => {
+    const isHost = session.role === 'host';
+    const view = new GameView(root, `${PLAY_HELP} · ESC Spiel verlassen`);
+    const state = session.state;
+    if (!state) {
+      setTimeout(() => nav.go(lobbyScreen(session)), 0);
+      return () => view.dispose();
+    }
+    view.setGame(state, session.mySnakeId);
+    if (new URLSearchParams(location.search).has('debug')) {
+      Object.defineProperty(window, '__netSession', { configurable: true, get: () => session });
+    }
+
+    // Countdown nur bei frischem Spielstart; spät Beigetretene steigen sofort ein
+    let countdownUntil = state.tick === 0 ? performance.now() + COUNTDOWN_MS : 0;
+    let goUntil = 0;
+    let started = state.tick > 0;
+    let deadShown = false;
+    let confirmLeave = false;
+    // Der Host startet per Timer, nicht über Animations-Frames: Die pausiert der Browser in
+    // Hintergrund-Tabs, das Spiel würde dann für alle nicht beginnen.
+    const timers = workerTimers();
+    let runTimer: number | undefined;
+    const scheduleRun = () => {
+      timers.clear(runTimer);
+      if (session.role === 'host') runTimer = timers.set(() => session.role === 'host' && session.run(), COUNTDOWN_MS);
+    };
+    if (!started) scheduleRun();
+
+    if (isHost && session.role === 'host') {
+      for (const issue of session.issues.splice(0)) view.showIssue(issue.message);
+    }
+
+    view.onFrame = (now) => {
+      if (confirmLeave) return;
+      if (!started && countdownUntil > 0) {
+        const remaining = countdownUntil - now;
+        if (remaining <= 0) {
+          started = true;
+          goUntil = now + 600;
+          view.setCountdown('GO!');
+        } else {
+          view.setCountdown(String(Math.ceil(remaining / 1000)));
+        }
+      } else if (now > goUntil) {
+        view.setCountdown(null);
+      }
+    };
+
+    const showOver = () => {
+      if (session.role === 'host') {
+        view.showResults([
+          { label: 'Spiel schließen', onClick: () => void leave() },
+          { label: 'Zurück zur Lobby', onClick: () => session.backToLobby(), primary: true },
+        ]);
+      } else {
+        view.showResults([{ label: 'Verlassen', onClick: () => void leave() }], 'Warte auf den Host …');
+      }
+    };
+
+    const offs = [
+      session.on('tick', (ev) => {
+        view.tickEvents(ev);
+        const me = session.mySnakeId !== null ? session.state?.snakes[session.mySnakeId] : undefined;
+        if (me && !me.alive && !deadShown && !ev.gameOver) {
+          deadShown = true;
+          view.setToast(`Game Over (${CAUSE_TEXT[me.deathCause!]}) · du schaust weiter zu`);
+        }
+        if (session.role === 'host') for (const issue of session.issues.splice(0)) view.showIssue(issue.message);
+      }),
+      session.on('snapshot', (s) => view.replaceState(s, session.mySnakeId)),
+      session.on('over', () => showOver()),
+      session.on('info', (text) => view.showIssue(text, 4000)),
+      session.on('back', () => nav.go(lobbyScreen(session))),
+      session.on('start', (s) => {
+        // Neues Spiel aus der Lobby, während dieser Bildschirm noch offen ist
+        view.setGame(s, session.mySnakeId);
+        countdownUntil = performance.now() + COUNTDOWN_MS;
+        started = false;
+        deadShown = false;
+        scheduleRun();
+      }),
+      session.on('closed', (reason) => {
+        void leaveSession();
+        nav.go(multiplayerScreen);
+        setTimeout(() => alertBanner(reason), 0);
+      }),
+    ];
+
+    async function leave() {
+      await leaveSession();
+      nav.go(multiplayerScreen);
+    }
+
+    const setConfirm = (on: boolean) => {
+      confirmLeave = on;
+      view.setPause(
+        on,
+        isHost
+          ? 'Spiel für alle beenden? ENTER: Ja · ESC: Nein'
+          : 'Spiel verlassen? ENTER: Ja · ESC: Nein',
+      );
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      if (confirmLeave) {
+        if (e.code === 'Enter') void leave();
+        else if (e.code === 'Escape') setConfirm(false);
+        return;
+      }
+      if (e.code === 'Escape') {
+        setConfirm(true);
+        return;
+      }
+      if (e.repeat && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
+      const me = session.mySnakeId !== null ? session.state?.snakes[session.mySnakeId] : undefined;
+      if (me?.alive && session.state?.status === 'running' && session.localKey(e)) {
+        e.preventDefault();
+        return;
+      }
+      view.handleViewKey(e);
+    };
+    const onVisibility = () => {
+      if (document.hidden && isHost) {
+        view.showIssue('Hinweis: Im Hintergrund drosselt der Browser den Host – das Spiel läuft dann für alle langsamer.', 6000);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    if (state.status === 'over') showOver();
+
+    return () => {
+      timers.clear(runTimer);
+      for (const off of offs) off();
+      view.dispose();
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  };
+}

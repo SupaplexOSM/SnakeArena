@@ -1,0 +1,218 @@
+import type { GameState } from '../engine';
+import { fitCamera, type Camera } from './camera';
+
+/**
+ * Freie Kamera für Zuschauer:
+ * - Ziehen mit Maus/Finger verschiebt die Ansicht
+ * - Mausrad (bzw. +/−) zoomt zur Mausposition hin
+ * - Klick auf einen Kopf (oder ein Nachbarfeld) folgt dieser Schlange; Zoomen bleibt möglich,
+ *   Ziehen löst die Verfolgung
+ * - Doppelklick bzw. Taste F zeigt wieder das ganze Feld
+ */
+export class CameraController {
+  camera: Camera = { cx: 0, cy: 0, scale: 10 };
+  /** ID der verfolgten Schlange oder `null`. */
+  followId: number | null = null;
+  /** Wird aufgerufen, wenn sich die Verfolgung ändert (für die Anzeige). */
+  onFollowChange: (id: number | null) => void = () => {};
+
+  private state: GameState | null = null;
+  private fitted = true;
+  private drag: { x: number; y: number; cx: number; cy: number; moved: boolean } | null = null;
+  private readonly cleanup: (() => void)[] = [];
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    const on = <K extends keyof HTMLElementEventMap>(
+      el: HTMLElement | Window,
+      type: K,
+      fn: (e: HTMLElementEventMap[K]) => void,
+      opts?: AddEventListenerOptions,
+    ) => {
+      el.addEventListener(type, fn as EventListener, opts);
+      this.cleanup.push(() => el.removeEventListener(type, fn as EventListener));
+    };
+    on(canvas, 'pointerdown', (e) => this.onDown(e));
+    on(canvas, 'pointermove', (e) => this.onMove(e));
+    on(canvas, 'pointerup', (e) => this.onUp(e));
+    on(canvas, 'pointercancel', () => (this.drag = null));
+    on(canvas, 'wheel', (e) => this.onWheel(e), { passive: false });
+    on(canvas, 'dblclick', () => this.fit());
+    canvas.style.touchAction = 'none';
+    canvas.style.cursor = 'grab';
+  }
+
+  dispose(): void {
+    for (const c of this.cleanup) c();
+  }
+
+  /** Neues Spiel: ganze Arena zeigen, Verfolgung beenden. */
+  setState(state: GameState): void {
+    const sizeChanged = !this.state || this.state.grid.width !== state.grid.width || this.state.grid.height !== state.grid.height;
+    this.state = state;
+    if (this.followId !== null && !state.snakes[this.followId]) this.follow(null);
+    if (sizeChanged) this.fit();
+  }
+
+  fit(): void {
+    this.follow(null);
+    this.fitted = true;
+  }
+
+  follow(id: number | null): void {
+    if (this.followId === id) return;
+    this.followId = id;
+    if (id !== null) {
+      this.fitted = false;
+      // Beim Einrasten etwas heranzoomen, falls noch die Übersicht aktiv ist.
+      const fitScale = this.fitScale();
+      if (this.camera.scale < fitScale * 1.8) this.camera.scale = fitScale * 2.2;
+    }
+    this.onFollowChange(id);
+  }
+
+  zoom(factor: number, sx?: number, sy?: number): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = sx ?? rect.width / 2;
+    const py = sy ?? rect.height / 2;
+    const before = this.screenToCell(px, py);
+    const min = this.fitScale() * 0.5;
+    this.camera.scale = Math.min(80, Math.max(min, this.camera.scale * factor));
+    this.fitted = false;
+    if (this.followId === null) {
+      // Punkt unter der Maus bleibt an seiner Stelle.
+      const after = this.screenToCell(px, py);
+      this.camera.cx += before.x - after.x;
+      this.camera.cy += before.y - after.y;
+    }
+  }
+
+  /** Pro Frame aufrufen: Kamera an Fenstergröße bzw. verfolgte Schlange anpassen. `dt` in ms. */
+  update(viewW: number, viewH: number, dt = 16): Camera {
+    if (!this.state) return this.camera;
+    const { width: w, height: h, wrap } = this.state.grid;
+    if (this.fitted) {
+      this.camera = fitCamera(w, h, viewW, viewH);
+      return this.camera;
+    }
+    if (this.followId !== null) {
+      const s = this.state.snakes[this.followId];
+      if (s) {
+        // Weich nachführen – zeitbasiert, damit es auch bei wenigen Frames mitkommt.
+        const k = 1 - Math.exp(-dt / 70);
+        let dx = s.x + 0.5 - this.camera.cx;
+        let dy = s.y + 0.5 - this.camera.cy;
+        if (wrap) {
+          // Über den Rand hinweg den kürzeren Weg nehmen.
+          dx -= Math.round(dx / w) * w;
+          dy -= Math.round(dy / h) * h;
+        }
+        this.camera.cx += dx * k;
+        this.camera.cy += dy * k;
+      }
+    }
+    this.constrain(viewW, viewH);
+    return this.camera;
+  }
+
+  /**
+   * Feste Wände: Die Kamera darf sich höchstens so weit bewegen, dass der Spielfeldrand am
+   * Bildschirmrand liegt (ist das Feld kleiner als der Bildschirm, bleibt es ganz sichtbar).
+   * Durchlässige Ränder: Das Feld wiederholt sich – die Position wird nur ins Feld zurückgerechnet.
+   */
+  private constrain(viewW: number, viewH: number): void {
+    if (!this.state) return;
+    const { width: w, height: h, wrap } = this.state.grid;
+    const cam = this.camera;
+    if (wrap) {
+      cam.cx = ((cam.cx % w) + w) % w;
+      cam.cy = ((cam.cy % h) + h) % h;
+      return;
+    }
+    // Kleiner Abstand, damit der (außen gezeichnete) Rahmen noch ganz zu sehen ist.
+    const margin = 0.3 + 6 / cam.scale;
+    const halfW = viewW / 2 / cam.scale - margin;
+    const halfH = viewH / 2 / cam.scale - margin;
+    const clamp = (v: number, a: number, b: number) => Math.min(Math.max(a, b), Math.max(Math.min(a, b), v));
+    cam.cx = clamp(cam.cx, halfW, w - halfW);
+    cam.cy = clamp(cam.cy, halfH, h - halfH);
+  }
+
+  screenToCell(sx: number, sy: number): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: (sx - rect.width / 2) / this.camera.scale + this.camera.cx,
+      y: (sy - rect.height / 2) / this.camera.scale + this.camera.cy,
+    };
+  }
+
+  private fitScale(): number {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!this.state) return 10;
+    return fitCamera(this.state.grid.width, this.state.grid.height, rect.width, rect.height).scale;
+  }
+
+  private local(e: PointerEvent | WheelEvent): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  private onDown(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    const p = this.local(e);
+    this.drag = { x: p.x, y: p.y, cx: this.camera.cx, cy: this.camera.cy, moved: false };
+    this.canvas.setPointerCapture(e.pointerId);
+  }
+
+  private onMove(e: PointerEvent): void {
+    if (!this.drag) return;
+    const p = this.local(e);
+    const dx = p.x - this.drag.x;
+    const dy = p.y - this.drag.y;
+    if (!this.drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!this.drag.moved) {
+      this.drag.moved = true;
+      this.fitted = false;
+      this.follow(null); // eigene Bewegung löst die Verfolgung
+      this.canvas.style.cursor = 'grabbing';
+    }
+    this.camera.cx = this.drag.cx - dx / this.camera.scale;
+    this.camera.cy = this.drag.cy - dy / this.camera.scale;
+  }
+
+  private onUp(e: PointerEvent): void {
+    const drag = this.drag;
+    this.drag = null;
+    this.canvas.style.cursor = 'grab';
+    if (!drag || drag.moved || !this.state) return;
+    // Klick: Kopf auf diesem Feld oder einem Nachbarfeld?
+    const p = this.local(e);
+    const cell = this.screenToCell(p.x, p.y);
+    let cx = Math.floor(cell.x);
+    let cy = Math.floor(cell.y);
+    const { width: w, height: h, wrap } = this.state.grid;
+    if (wrap) {
+      // Klick in eine Feldkopie: auf das Originalfeld abbilden
+      cx = ((cx % w) + w) % w;
+      cy = ((cy % h) + h) % h;
+    }
+    let best: { id: number; d: number } | null = null;
+    for (const s of this.state.snakes) {
+      if (!s.alive) continue;
+      let ddx = Math.abs(s.x - cx);
+      let ddy = Math.abs(s.y - cy);
+      if (wrap) {
+        ddx = Math.min(ddx, w - ddx);
+        ddy = Math.min(ddy, h - ddy);
+      }
+      const d = Math.max(ddx, ddy);
+      if (d <= 1 && (!best || d < best.d)) best = { id: s.id, d };
+    }
+    if (best) this.follow(best.id);
+  }
+
+  private onWheel(e: WheelEvent): void {
+    e.preventDefault();
+    const p = this.local(e);
+    this.zoom(Math.exp(-e.deltaY * 0.0015), p.x, p.y);
+  }
+}

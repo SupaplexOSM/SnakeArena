@@ -1,0 +1,65 @@
+import { ENGINE_VERSION, computeResults, type GameState } from '../engine';
+import type { GameRecord } from './types';
+
+export interface BotRunInfo {
+  errors: number;
+  avgMs: number;
+  lastError?: string | null;
+}
+
+/** Eindeutige Spiel-ID: Zeitstempel + Seed, sortierbar. */
+export function gameId(seed: number, date = new Date()): string {
+  return `${date.toISOString().replace(/[-:.]/g, '').slice(0, 15)}-${(seed >>> 0).toString(36)}`;
+}
+
+/** Baut das Spielprotokoll eines beendeten Spiels. */
+export function buildRecord(
+  id: string,
+  time: string,
+  state: GameState,
+  bots: Map<number, BotRunInfo>,
+  hashes: Map<string, string> = new Map(),
+): GameRecord {
+  const placements = computeResults(state);
+  return {
+    id,
+    time,
+    engineVersion: ENGINE_VERSION,
+    seed: state.seed,
+    ticks: state.tick,
+    config: state.config,
+    players: state.snakes.map((s) => {
+      const p = placements.find((pl) => pl.id === s.id)!;
+      const bot = bots.get(s.id);
+      return {
+        ai: s.kind === 'human' ? 'human' : (s.aiId ?? 'unknown'),
+        aiHash: s.aiId ? hashes.get(s.aiId) : undefined,
+        name: s.name,
+        color: s.color,
+        rank: p.rank,
+        winPercent: Math.round(p.winPercent * 100) / 100,
+        survivedTicks: p.survivedTicks,
+        deathTick: s.deathTick,
+        deathCause: s.deathCause,
+        killerAi:
+          s.killerId !== null && s.killerId !== s.id ? (state.snakes[s.killerId]?.aiId ?? null) : null,
+        shots: s.stats.shots,
+        kills: s.stats.kills,
+        heavyKills: s.stats.heavyKills,
+        nitroTicks: s.stats.nitroTicks,
+        nitroUses: s.stats.nitroUses,
+        nitroPotential:
+          Math.round(
+            (state.timing.nitroMax +
+              (p.survivedTicks * state.timing.nitroMax) / Math.max(1, state.timing.nitroRecharge)) *
+              10,
+          ) / 10,
+        segmentsDestroyed: s.stats.segmentsDestroyed,
+        extras: { ...s.stats.extras },
+        errors: bot?.errors ?? 0,
+        lastError: bot?.lastError ? bot.lastError.slice(0, 200) : null,
+        avgMs: bot?.avgMs ?? 0,
+      };
+    }),
+  };
+}

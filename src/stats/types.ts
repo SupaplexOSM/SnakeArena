@@ -1,0 +1,69 @@
+import type { DeathCause, ExtraType, GameConfig } from '../engine';
+
+/** Ergebnis einer Schlange in einem Spiel. */
+export interface PlayerRecord {
+  /** KI-Kennung (Dateiname in ais/ bzw. `upload:…`), bei Menschen `human`. */
+  ai: string;
+  /** Kurzer Hash des KI-Quelltexts (erkennt neue Versionen). */
+  aiHash?: string;
+  name: string;
+  color: string;
+  rank: number;
+  winPercent: number;
+  survivedTicks: number;
+  deathTick: number | null;
+  deathCause: DeathCause | null;
+  /** KI des Verursachers (bei Kills durch andere). */
+  killerAi: string | null;
+  shots: number;
+  kills: number;
+  /** Kills durch Heavy-Shot-Kopftreffer (fehlt in älteren Daten). */
+  heavyKills?: number;
+  /** Ticks mit aktivem Nitro. */
+  nitroTicks?: number;
+  /** Wie oft Nitro eingeschaltet wurde. */
+  nitroUses?: number;
+  /** Theoretisch nutzbares Nitro in Ticks: voller Startspeicher + Nachladen während der Lebenszeit. */
+  nitroPotential?: number;
+  segmentsDestroyed: number;
+  extras: Record<ExtraType, number>;
+  /** Laufzeitfehler/Zeitüberschreitungen der KI. */
+  errors: number;
+  /** Letzte Fehlermeldung der KI in diesem Spiel (gekürzt). */
+  lastError?: string | null;
+  avgMs: number;
+}
+
+/** Ein abgeschlossenes Spiel. Reihenfolge von `players` = Schlangen-ID. */
+export interface GameRecord {
+  id: string;
+  /** ISO-Zeitstempel des Spielendes. */
+  time: string;
+  engineVersion: number;
+  seed: number;
+  ticks: number;
+  config: GameConfig;
+  players: PlayerRecord[];
+}
+
+/**
+ * Aufgezeichnetes Spiel zum Abspielen. `actions` enthält pro Tick und Schlange ein Zeichen
+ * (siehe `encodeAction` in replay.ts), `'-'` = ausgeschieden.
+ */
+export interface Replay {
+  id: string;
+  time: string;
+  engineVersion: number;
+  seed: number;
+  ticks: number;
+  config: GameConfig;
+  players: { ai: string; name: string; color: string }[];
+  actions: string;
+}
+
+export interface ReplayIndexEntry {
+  id: string;
+  time: string;
+  ticks: number;
+  players: { ai: string; name: string; winPercent: number }[];
+}

@@ -1,0 +1,96 @@
+name: KI-Turnier
+
+# Spielt in regelmäßigen Blöcken Headless-Spiele aller KIs aus ais/ gegeneinander,
+# speichert die Statistik auf dem Branch "stats" und veröffentlicht sie mit der Seite.
+#
+# Zeitplan und Budget hier anpassen. Die gesamte Rechenzeit (nicht die Zahl der Spiele) ist
+# für die GitHub-Nutzungsbedingungen entscheidend – daher Blöcke statt Dauerbetrieb.
+
+on:
+  schedule:
+    # Alle 6 Stunden (Minute 17, um die volle Stunde zu meiden, wenn GitHub stark ausgelastet ist)
+    - cron: '17 */6 * * *'
+  # Neue oder geänderte KI auf main => sofort ein Turnierlauf, damit sie schnell bewertet wird.
+  push:
+    branches: [main]
+    paths:
+      - 'ais/**'
+  # Manuell: Actions -> KI-Turnier -> Run workflow  (oder: gh workflow run tournament.yml)
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'Zeitbudget in Minuten'
+        required: false
+        default: '30'
+      workers:
+        description: 'Parallele Spiele (Runner hat 4 Kerne; weniger spart keine Actions-Zeit)'
+        required: false
+        default: '4'
+
+permissions:
+  contents: write # Branch "stats" schreiben
+  actions: write # eigenen Workflow aktiv halten (siehe unten)
+  pages: write # für den anschließenden Deploy
+  id-token: write
+
+concurrency:
+  group: tournament
+  cancel-in-progress: false
+
+env:
+  TOURNAMENT_MINUTES: ${{ github.event.inputs.minutes || '30' }}
+  TOURNAMENT_WORKERS: ${{ github.event.inputs.workers || '4' }}
+
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+
+      - name: Bisherige Statistik laden
+        run: |
+          mkdir -p stats-data
+          if git fetch --depth=1 origin stats 2>/dev/null; then
+            git archive FETCH_HEAD | tar -x -C stats-data
+          fi
+
+      - name: Turnier spielen
+        run: npx vite-node tools/tournament.ts -- --minutes "$TOURNAMENT_MINUTES" --workers "$TOURNAMENT_WORKERS" --data stats-data
+
+      - name: Statistik auf Branch "stats" speichern
+        # Der Branch besteht immer aus genau einem Commit (Force-Push), damit das Repository
+        # durch die laufend wechselnden Daten nicht unbegrenzt wächst.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd stats-data
+          git init -q -b stats
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Turnier-Statistik $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" stats
+
+      - name: Geplanten Workflow aktiv halten
+        # GitHub pausiert geplante Workflows nach 60 Tagen ohne Repository-Aktivität. Ob Commits
+        # des Bots als Aktivität zählen, ist nicht dokumentiert – das erneute Aktivieren setzt
+        # den Zähler zurück. Ein Fehler hier bricht den Lauf nicht ab.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/tournament.yml/enable"
+
+  deploy:
+    needs: play
+    uses: ./.github/workflows/deploy.yml

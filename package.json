@@ -1,0 +1,30 @@
+{
+  "name": "snake-arena",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Retro-Arcade-Spiel im Light-Cycle-Stil mit Python-KI-Schnittstelle",
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/copy-pyodide.mjs",
+    "dev": "vite",
+    "prebuild": "node scripts/copy-pyodide.mjs",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "bench": "vite-node tools/bench.ts",
+    "tournament": "vite-node tools/tournament.ts --"
+  },
+  "dependencies": {
+    "@fontsource/press-start-2p": "^5.1.0",
+    "pyodide": "314.0.8",
+    "trystero": "0.27.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "~5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}
