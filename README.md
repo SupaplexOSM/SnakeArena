@@ -91,3 +91,9 @@ Unter *Multiplayer* eröffnet man ein Spiel oder tritt einem offenen Spiel bei. 
 ## Debug-Modus
 
 Mit `?debug` an der URL zeigt die Spielansicht die Zeichenzeit pro Frame. Die Tasten 1–3 geben dem eigenen Spieler ein Extra (Triple, Schild, Heavy), und der Spielzustand ist in der Browser-Konsole als `window.__snakeArena` erreichbar.
+
+## Lizenz
+
+[MIT](LICENSE) – Copyright (c) 2026 SupaplexOSM.
+
+Verwendete Bibliotheken behalten ihre eigenen Lizenzen, u. a. [Pyodide](https://github.com/pyodide/pyodide) (MPL-2.0), [Trystero](https://github.com/dmotz/trystero) (MIT) und die Schrift [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P) (SIL Open Font License 1.1). KIs, die per Pull Request in `ais/` aufgenommen werden, stehen ebenfalls unter der MIT-Lizenz.

@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Retro-Arcade-Spiel im Light-Cycle-Stil mit Python-KI-Schnittstelle",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "predev": "node scripts/copy-pyodide.mjs",
