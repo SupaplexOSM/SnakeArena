@@ -10,19 +10,23 @@ import {
   type GameState,
   type PlayerInit,
 } from '../../engine';
-import { KeyboardInput } from '../../game/input';
+import { KeyboardInput, SOLO_KEYS, SPLIT_KEYS } from '../../game/input';
 import { recordLocalGame } from '../../stats/localStore';
-import { getActiveProfile, profileStatsId } from '../../stats/profiles';
+import { profileStatsId } from '../../stats/profiles';
 import { buildRecord, gameId } from '../../stats/record';
 import { TickClock } from '../../game/tickClock';
 import { CAUSE_TEXT, GameView } from '../gameView';
 import type { Nav, Screen } from '../nav';
+import { portraitBlocked } from '../touchControls';
 import { menuScreen } from './menu';
 
 export interface PlayOptions {
   config: GameConfig;
   players: PlayerInit[];
-  humanId: number;
+  /** Menschliche Spieler am Rechner (1, oder 2 im Splitscreen). */
+  humanIds: number[];
+  /** Profilname je menschlichem Spieler (`null` = Gast, ohne Statistik). */
+  profiles: (string | null)[];
   onExit: () => void;
 }
 
@@ -33,13 +37,24 @@ export const COUNTDOWN_MS = 3000;
 export const PLAY_HELP =
   'Pfeile/WASD lenken · Fahrtrichtung erneut: Nitro an/aus, Gegenrichtung: aus · Leertaste schießen · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · K eigene Schlange/Übersicht · F Übersicht · N Namen · M Ton';
 
-/** Lokales Spiel: ein Mensch (Tastatur) plus KIs. */
+export const SPLIT_HELP =
+  'Spieler 1: WASD lenken, linke Umschalttaste/Tab schießen · Spieler 2: Pfeile lenken, Ziffernblock 0/rechte Umschalttaste schießen · Fahrtrichtung erneut: Nitro · K Verfolgen/Übersicht · N Namen · M Ton';
+
+export const SPECTATE_HELP =
+  'Nur KIs · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · F Übersicht · N Namen · M Ton';
+
+/** Lokales Spiel: ein Mensch (oder zwei im Splitscreen) per Tastatur plus KIs – oder nur KIs. */
 export function playScreen(opts: PlayOptions): Screen {
   return (root: HTMLElement, nav: Nav) => {
-    const view = new GameView(root, `${PLAY_HELP} · P Pause · ESC Menü`);
+    const split = opts.humanIds.length > 1;
+    /** Keine Menschen: nur KIs spielen, man schaut zu. */
+    const spectate = opts.humanIds.length === 0;
+    const humanId = opts.humanIds[0] ?? null;
+    const help = spectate ? SPECTATE_HELP : split ? SPLIT_HELP : PLAY_HELP;
+    const view = new GameView(root, `${help} · P Pause · ESC Menü`);
     const debug = new URLSearchParams(location.search).has('debug');
     let state: GameState;
-    let input: KeyboardInput;
+    let inputs: KeyboardInput[] = [];
     let driver: AiDriver | null = null;
     let clock: TickClock | null = null;
     /** Längstes Warten auf KI-Antworten, bevor ein Tick ohne sie läuft. */
@@ -49,6 +64,9 @@ export function playScreen(opts: PlayOptions): Screen {
     let phase: Phase = 'loading';
     let phaseStart = 0;
     let humanDeadShown = false;
+    /** Menschen, deren Ausscheiden schon gemeldet wurde (Splitscreen). */
+    let deadReported = new Set<number>();
+    const humansAlive = () => opts.humanIds.some((id) => state.snakes[id]!.alive);
     /** Ist das aktuelle Spiel schon in der Statistik? */
     let recorded = true;
     if (debug) {
@@ -67,11 +85,14 @@ export function playScreen(opts: PlayOptions): Screen {
       driver = null;
       const done = d ? d.finish(state) : Promise.resolve(new Map());
       if (recorded || !state || state.tick === 0) return;
-      if (state.status !== 'over' && state.snakes[opts.humanId]!.alive) return;
+      // Zuschauen: nur vollständige Spiele zählen; sonst erst, wenn das eigene Ergebnis feststeht
+      if (state.status !== 'over' && (spectate || humansAlive())) return;
       recorded = true;
-      const profile = getActiveProfile();
       const humans = new Map<number, string>();
-      if (profile && state.snakes[opts.humanId]!.name === profile.name) humans.set(opts.humanId, profileStatsId(profile.name));
+      opts.humanIds.forEach((id, i) => {
+        const profile = opts.profiles[i];
+        if (profile) humans.set(id, profileStatsId(profile));
+      });
       const snapshot = state;
       const time = new Date().toISOString();
       void done.then((bots) => recordLocalGame(buildRecord(gameId(snapshot.seed), time, snapshot, bots, new Map(), humans)));
@@ -82,11 +103,12 @@ export function playScreen(opts: PlayOptions): Screen {
       clock?.stop();
       finishAndRecord();
       state = createGame(opts.config, opts.players, randomSeed());
-      input = new KeyboardInput(() => state.snakes[opts.humanId]!.dir);
+      inputs = opts.humanIds.map((id, i) => new KeyboardInput(() => state.snakes[id]!.dir, split ? SPLIT_KEYS[i] : SOLO_KEYS));
       phase = 'loading';
       humanDeadShown = false;
+      deadReported = new Set();
       recorded = false;
-      view.setGame(state, opts.humanId);
+      view.setGame(state, humanId, split ? opts.humanIds[1]! : null);
       view.setCountdown('Lade KIs …', true);
 
       let created: AiDriver;
@@ -128,17 +150,28 @@ export function playScreen(opts: PlayOptions): Screen {
       const aiActions = driver ? driver.actions(state) : new Map<number, Action>();
       const actions: (Action | undefined)[] = state.snakes.map((s) => {
         if (!s.alive) return undefined;
-        if (s.id === opts.humanId) return input.nextAction(s.dir, s.nitroActive);
+        const human = opts.humanIds.indexOf(s.id);
+        if (human >= 0) return inputs[human]!.nextAction(s.dir, s.nitroActive);
         return aiActions.get(s.id);
       });
       const ev = step(state, actions);
       if (!ev.gameOver) driver?.request(state);
       flushIssues();
       view.tickEvents(ev);
-      const me = state.snakes[opts.humanId]!;
-      if (!me.alive && !humanDeadShown && !ev.gameOver) {
+      if (split) {
+        for (const d of ev.deaths) {
+          if (!opts.humanIds.includes(d.id) || deadReported.has(d.id)) continue;
+          deadReported.add(d.id);
+          if (!ev.gameOver) view.showIssue(`${state.snakes[d.id]!.name} ist raus (${CAUSE_TEXT[d.cause]})`, 4000);
+        }
+      }
+      if (!spectate && !humansAlive() && !humanDeadShown && !ev.gameOver) {
         humanDeadShown = true;
-        view.setToast(`Game Over (${CAUSE_TEXT[me.deathCause!]}) · ENTER: neu · ESC: Menü`);
+        const me = state.snakes[humanId!]!;
+        view.setToast(`${split ? 'Game Over' : `Game Over (${CAUSE_TEXT[me.deathCause!]})`} · ENTER: neu · ESC: Menü`, [
+          { label: 'Menü', onClick: () => nav.go(menuScreen) },
+          { label: 'Neu', onClick: () => void newGame(), primary: true },
+        ]);
       }
       if (ev.gameOver) showGameOver();
     }
@@ -159,11 +192,16 @@ export function playScreen(opts: PlayOptions): Screen {
       phase = paused ? 'paused' : 'running';
       if (paused) clock?.stop();
       else clock?.start();
-      view.setPause(paused);
+      view.setPause(paused, undefined, [
+        { label: 'Menü', onClick: () => nav.go(menuScreen) },
+        { label: 'Weiter', onClick: () => setPaused(false), primary: true },
+      ]);
     }
 
     view.onFrame = (now) => {
       if (phase === 'countdown') {
+        // Touch-Gerät im Hochformat: Countdown anhalten, bis es gedreht ist
+        if (portraitBlocked()) phaseStart = now;
         const remaining = COUNTDOWN_MS - (now - phaseStart);
         if (remaining <= 0) {
           phase = 'running';
@@ -181,13 +219,15 @@ export function playScreen(opts: PlayOptions): Screen {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
       if (phase === 'running' || phase === 'countdown') {
-        if (input.handleKey(e)) {
+        if (inputs.some((input) => input.handleKey(e))) {
           e.preventDefault();
           return;
         }
       }
-      if (debug && /^Digit[1-3]$/.test(e.code) && state.snakes[opts.humanId]!.alive) {
-        applyExtra(state, state.snakes[opts.humanId]!, EXTRA_TYPES[Number(e.code.slice(5)) - 1]!);
+      // Tab ist im Splitscreen eine Schusstaste und darf auch sonst nicht den Fokus wandern lassen
+      if (split && e.code === 'Tab' && phase !== 'over') e.preventDefault();
+      if (debug && humanId !== null && /^Digit[1-3]$/.test(e.code) && state.snakes[humanId]!.alive) {
+        applyExtra(state, state.snakes[humanId]!, EXTRA_TYPES[Number(e.code.slice(5)) - 1]!);
         return;
       }
       if (view.handleViewKey(e)) return;
@@ -197,21 +237,26 @@ export function playScreen(opts: PlayOptions): Screen {
           break;
         case 'Escape':
           if (phase === 'running') setPaused(true);
-          else if (phase === 'paused' || phase === 'over' || phase === 'loading' || !state.snakes[opts.humanId]!.alive)
+          else if (phase === 'paused' || phase === 'over' || phase === 'loading' || (!spectate && !humansAlive()))
             nav.go(menuScreen);
           break;
         case 'Enter':
-          if (phase !== 'over' && phase !== 'loading' && !state.snakes[opts.humanId]!.alive) void newGame();
+          if (!spectate && phase !== 'over' && phase !== 'loading' && !humansAlive()) void newGame();
           break;
       }
     };
     const onVisibility = () => {
       if (document.hidden && phase === 'running') setPaused(true);
     };
+    const portrait = window.matchMedia('(orientation: portrait)');
+    const onOrientation = () => {
+      if (portraitBlocked() && phase === 'running') setPaused(true);
+    };
 
     void newGame();
     window.addEventListener('keydown', onKey);
     document.addEventListener('visibilitychange', onVisibility);
+    portrait.addEventListener('change', onOrientation);
 
     return () => {
       closed = true;
@@ -221,6 +266,7 @@ export function playScreen(opts: PlayOptions): Screen {
       view.dispose();
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onVisibility);
+      portrait.removeEventListener('change', onOrientation);
     };
   };
 }

@@ -20,9 +20,12 @@ const repoFiles = import.meta.glob('../../ais/*.py', { query: '?raw', import: 'd
   string
 >;
 
-/** Liest `name = "..."` bzw. `author = "..."` aus dem Quelltext (ohne Python auszuführen). */
+/**
+ * Liest `name = "..."` bzw. `author = "..."` aus dem Quelltext (ohne Python auszuführen).
+ * Namen werden wie Spielernamen einheitlich in Großbuchstaben angezeigt.
+ */
 export function readMeta(source: string, fallbackName: string): { name: string; author: string } {
-  const name = /^\s*(?:name|NAME)\s*=\s*["']([^"'\n]+)["']/m.exec(source)?.[1] ?? fallbackName;
+  const name = (/^\s*(?:name|NAME)\s*=\s*["']([^"'\n]+)["']/m.exec(source)?.[1] ?? fallbackName).toUpperCase();
   const author = /^\s*(?:author|AUTHOR)\s*=\s*["']([^"'\n]*)["']/m.exec(source)?.[1] ?? '';
   return { name, author };
 }
@@ -58,7 +61,7 @@ export function listAis(): AiDef[] {
   return [
     ...repoAis,
     ...uploaded,
-    { id: TRAINING_BOT_ID, name: 'Trainingsbot', author: 'Snake Arena', kind: 'builtin', origin: 'builtin' },
+    { id: TRAINING_BOT_ID, name: 'TRAININGSBOT', author: 'Snake Arena', kind: 'builtin', origin: 'builtin' },
   ];
 }
 

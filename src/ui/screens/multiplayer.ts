@@ -6,6 +6,7 @@ import type { Nav, Screen } from '../nav';
 import { cleanPlayerName, loadLocalSetup, playerRows, saveLocalSetup } from '../playerForm';
 import { lobbyScreen } from './lobby';
 import { menuScreen } from './menu';
+import { setupScreen } from './setup';
 
 /** Mehrspieler-Menü: eigenes Spiel eröffnen oder einem offenen Spiel beitreten. */
 export const multiplayerScreen: Screen = (root: HTMLElement, nav: Nav) => {
@@ -82,6 +83,21 @@ export const multiplayerScreen: Screen = (root: HTMLElement, nav: Nav) => {
     'Spiel eröffnen',
   );
 
+  // Splitscreen ist ein lokales Spiel: führt mit zwei Spielern vorausgewählt ins Spiel-Setup
+  const splitBtn = h(
+    'button',
+    {
+      class: 'btn',
+      onclick: () => {
+        prefs();
+        setup.humans = 2;
+        saveLocalSetup(setup);
+        nav.go(setupScreen);
+      },
+    },
+    'Splitscreen (lokal)',
+  );
+
   root.append(
     h(
       'div',
@@ -91,7 +107,7 @@ export const multiplayerScreen: Screen = (root: HTMLElement, nav: Nav) => {
         { class: 'panel mp-panel' },
         h('h2', { class: 'panel-title' }, 'Multiplayer'),
         ...player.rows,
-        h('div', { class: 'panel-actions mp-host' }, hostBtn),
+        h('div', { class: 'panel-actions mp-host' }, hostBtn, splitBtn),
         h('h3', { class: 'mp-heading' }, 'Offene Spiele'),
         statusEl,
         listEl,

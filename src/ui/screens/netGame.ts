@@ -33,6 +33,8 @@ export function netGameScreen(session: NetSession): Screen {
 
     // Countdown nur bei frischem Spielstart; spät Beigetretene steigen sofort ein
     let countdownUntil = state.tick === 0 ? performance.now() + COUNTDOWN_MS : 0;
+    // Einstieg ins laufende Spiel: kein Countdown, eigene Schlange trotzdem hervorheben
+    if (countdownUntil === 0) view.focusOwn();
     let goUntil = 0;
     let started = state.tick > 0;
     let deadShown = false;
@@ -132,6 +134,10 @@ export function netGameScreen(session: NetSession): Screen {
         isHost
           ? 'Spiel für alle beenden? ENTER: Ja · ESC: Nein'
           : 'Spiel verlassen? ENTER: Ja · ESC: Nein',
+        [
+          { label: 'Nein', onClick: () => setConfirm(false) },
+          { label: 'Ja', onClick: () => void leave(), primary: true },
+        ],
       );
     };
 

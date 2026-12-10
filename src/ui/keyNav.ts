@@ -1,3 +1,5 @@
+import { nativeSelectOf } from './retroSelect';
+
 /**
  * Tastatursteuerung der Menüs.
  *
@@ -10,7 +12,7 @@
  *   ändern sie den Wert; erst am Rand (Textanfang/-ende, Anschlag) geht es zum Nachbarelement.
  * - Auswahlgruppen (`radioGroup`, z. B. Farbfelder, Segment-Buttons): ←/→ wählen direkt den
  *   Nachbarn aus (am Ende der Reihe weiter zum Nachbarelement), ↑/↓ wechseln die Reihe.
- * - Auswahllisten (`<select>`): ←/→ blättern durch die Einträge.
+ * - Dropdowns ändern sich nur nach Enter (Liste aufklappen); Pfeiltasten wechseln wie bei Buttons das Element.
  * - Enter betätigt Buttons. In Eingabefeldern, Reglern, Listen und Auswahlgruppen bestätigt es
  *   und springt zum nächsten Element.
  * - Die Leertaste löst keine Buttons aus (siehe `blockSpaceOnButtons`) – sie ist im Spiel die
@@ -18,7 +20,7 @@
  */
 
 const FOCUSABLE =
-  'button, a[href], input:not([type="hidden"]):not([type="file"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+  'button, summary, a[href], input:not([type="hidden"]):not([type="file"]), select, textarea, [tabindex]:not([tabindex="-1"])';
 const TEXT_TYPES = new Set(['text', 'number', 'search', 'email', 'password', 'url', 'tel']);
 
 type Dir = 'up' | 'down' | 'left' | 'right';
@@ -42,6 +44,10 @@ export function radioGroup<T extends HTMLElement>(el: T): T {
 
 function usable(el: HTMLElement): boolean {
   if ((el as HTMLButtonElement).disabled) return false;
+  // Inhalt eingeklappter <details> hat weiter Größe und Position, ist aber nicht zu sehen
+  const closed = el.closest('details:not([open])');
+  if (closed && el.closest('summary')?.parentElement !== closed) return false;
+  if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ visibilityProperty: true })) return false;
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
 }
@@ -228,15 +234,6 @@ export function enableKeyNav(scope: HTMLElement, opts: KeyNavOptions = {}): () =
       } else if (active instanceof HTMLInputElement && active.type === 'range') {
         const v = Number(active.value);
         if (forward ? v < Number(active.max || 100) : v > Number(active.min || 0)) return; // Wert ändern
-      } else if (active instanceof HTMLSelectElement) {
-        const i = active.selectedIndex + (forward ? 1 : -1);
-        if (i >= 0 && i < active.options.length) {
-          e.preventDefault();
-          active.selectedIndex = i;
-          active.dispatchEvent(new Event('input', { bubbles: true }));
-          active.dispatchEvent(new Event('change', { bubbles: true }));
-          return;
-        }
       } else if (group) {
         const target = findInDirection(active, candidates(group), dir as 'left' | 'right');
         if (target) {
@@ -257,7 +254,7 @@ export function enableKeyNav(scope: HTMLElement, opts: KeyNavOptions = {}): () =
       ? findInDirection(active, list, dir)
       : findVertical(active, list, dir === 'down', opts.wrap ?? true, scope);
     // Regler und Listen sollen ↑/↓ nicht selbst verarbeiten (Wert ändern) – Seite nicht scrollen lassen
-    const formControl = active instanceof HTMLInputElement || active instanceof HTMLSelectElement;
+    const formControl = active instanceof HTMLInputElement || nativeSelectOf(active) !== null;
     if (target) {
       e.preventDefault();
       focusEl(entryPoint(target, active, scope));
@@ -342,3 +339,4 @@ export function blockSpaceOnButtons(): void {
   window.addEventListener('keydown', block, { capture: true });
   window.addEventListener('keyup', block, { capture: true });
 }
+

@@ -1,3 +1,4 @@
+import { SNAKE_COLORS } from '../src/ui/colors';
 import { describe, expect, it } from 'vitest';
 import { stateHash, type GameConfig } from '../src/engine';
 import { ClientSession } from '../src/net/clientSession';
@@ -74,6 +75,29 @@ describe('Lobby', () => {
     host.removeSlot(host.lobby.slots[4]!.slotId);
     await flush();
     expect(clients[1]!.lobby?.slots).toHaveLength(4);
+  });
+
+  it('Plätze verkleinern nimmt die hintersten Spieler heraus, KIs bekommen gewählte Farben', async () => {
+    const { host, clients } = await setup({ config: { maxPlayers: 6 } });
+    const used = host.lobby.slots.map((s) => s.color);
+    const wish = SNAKE_COLORS.find((c) => !used.includes(c))!;
+    host.addAi('training-bot', wish);
+    await flush();
+    const ai = host.lobby.slots[3]!;
+    expect(ai.color).toBe(wish);
+    host.setSlotColor(ai.slotId, host.lobby.slots[0]!.color); // vergeben: weicht auf freie Farbe aus
+    expect(host.lobby.slots[3]!.color).not.toBe(host.lobby.slots[0]!.color);
+
+    host.setMaxPlayers(2);
+    await flush();
+    expect(host.lobby.config.maxPlayers).toBe(2);
+    expect(host.lobby.slots.map((s) => s.name)).toEqual(['HOST', 'GAST0']);
+    expect(clients[1]!.closedReason).toBe('Der Host hat die Spielerzahl verringert.');
+    expect(clients[0]!.closedReason).toBeNull();
+
+    host.setMaxPlayers(0); // der Host bleibt immer
+    expect(host.lobby.slots).toHaveLength(1);
+    expect(host.lobby.config.maxPlayers).toBe(1);
   });
 
   it('lehnt Spieler ab, wenn das Spiel voll ist', async () => {

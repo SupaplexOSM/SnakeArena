@@ -47,7 +47,7 @@ class _FunctionBot(sa.Bot):
 
 
 class _Slot:
-    __slots__ = ("bot", "me", "info", "errors", "last_error", "total_ms", "ticks", "slow_ticks")
+    __slots__ = ("bot", "me", "info", "errors", "last_error", "total_ms", "ticks", "slow_ticks", "timeouts")
 
     def __init__(self, bot):
         self.bot = bot
@@ -58,6 +58,8 @@ class _Slot:
         self.total_ms = 0.0
         self.ticks = 0
         self.slow_ticks = 0
+        # Zeitüberschreitungen (Ersatz: geradeaus) – getrennt von echten Fehlern gezählt
+        self.timeouts = 0
 
 
 _slots: dict = {}
@@ -154,11 +156,12 @@ def tick(raw_state: dict, handles: list, time_limit_ms=None, slow_ms: float = 50
         t0 = time.perf_counter()
         clear = _set_alarm(time_limit_ms)
         error = None
+        timed_out = False
         try:
             action = sa.normalize_action(slot.bot.on_tick(state))
         except _TimeLimit:
             action = sa.Action()
-            error = f"Zeitlimit von {time_limit_ms} ms überschritten"
+            timed_out = True
         except BaseException as exc:  # noqa: BLE001
             action = sa.Action()
             error = _short_error(exc)
@@ -172,9 +175,13 @@ def tick(raw_state: dict, handles: list, time_limit_ms=None, slow_ms: float = 50
         if error:
             slot.errors += 1
             slot.last_error = error
+        if timed_out:
+            slot.timeouts += 1
         entry = {"turn": action.turn, "shoot": action.shoot, "nitro": action.nitro, "ms": round(ms, 2)}
         if error:
             entry["error"] = error
+        if timed_out:
+            entry["timeout"] = True
         results[str(handle)] = entry
     return results
 
@@ -193,6 +200,7 @@ def end(handle: int, result: dict) -> dict:
         "last_error": slot.last_error,
         "avg_ms": round(slot.total_ms / slot.ticks, 3) if slot.ticks else 0,
         "slow_ticks": slot.slow_ticks,
+        "timeouts": slot.timeouts,
     }
 
 

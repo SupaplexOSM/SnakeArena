@@ -1,14 +1,12 @@
-import { FIELD_PRESETS, LIMITS, type GameConfig } from '../engine';
+import { FIELD_PRESETS, LIMITS, normalizeConfig, type GameConfig } from '../engine';
 import { h } from './dom';
 import { radioGroup } from './keyNav';
 
 export interface SettingsFormOptions {
   /** Nur anzeigen (Mehrspieler-Clients). */
   readOnly?: boolean;
-  /** Zusätzliche Mehrspieler-Optionen: max. Spieler, Laufzeitbeitritt. */
+  /** Zusätzliche Mehrspieler-Option: Laufzeitbeitritt. */
   multiplayer?: boolean;
-  /** Untergrenze für „max. Spieler“ (bereits besetzte Plätze). */
-  minPlayers?: number;
 }
 
 /** Segment-Auswahl (mehrere Buttons, einer aktiv). */
@@ -43,7 +41,7 @@ export function formRow(label: string, ...control: (Node | string | null)[]): HT
 
 /**
  * Zeilen für die Spielparameter (Spielfeld, Tempo, Start, Ränder, Schüsse, Extras, Sudden Death,
- * Nitro und im Mehrspieler-Modus max. Spieler und Laufzeitbeitritt).
+ * Nitro und im Mehrspieler-Modus der Laufzeitbeitritt).
  * `config` wird direkt verändert; `onChange` meldet jede Änderung.
  */
 export function gameSettingsRows(
@@ -68,17 +66,7 @@ export function gameSettingsRows(
   const rows: HTMLElement[] = [];
 
   if (opts.multiplayer) {
-    const label = h('span', { class: 'value' });
-    const update = () => (label.textContent = String(config.maxPlayers));
-    const input = range(
-      { min: Math.max(LIMITS.maxPlayers.min, opts.minPlayers ?? 1), max: LIMITS.maxPlayers.max, value: config.maxPlayers },
-      (v) => {
-        change({ maxPlayers: v });
-        update();
-      },
-    );
-    update();
-    rows.push(formRow('Max. Spieler', input, label));
+    // Die Spielerzahl stellt der Host links über die Plätze ein (siehe Lobby)
     rows.push(
       formRow(
         'Beitritt',
@@ -96,31 +84,58 @@ export function gameSettingsRows(
     );
   }
 
-  // Spielfeld
-  const widthInput: HTMLInputElement = h('input', {
-    class: 'input input-num',
-    type: 'number',
-    disabled: ro,
-    min: LIMITS.width.min,
-    max: LIMITS.width.max,
-    value: config.width,
-    onchange: () => {
-      change({ width: Math.round(Math.min(LIMITS.width.max, Math.max(LIMITS.width.min, Number(widthInput.value)))) });
-      markPreset();
-    },
-  });
-  const heightInput: HTMLInputElement = h('input', {
-    class: 'input input-num',
-    type: 'number',
-    disabled: ro,
-    min: LIMITS.height.min,
-    max: LIMITS.height.max,
-    value: config.height,
-    onchange: () => {
-      change({ height: Math.round(Math.min(LIMITS.height.max, Math.max(LIMITS.height.min, Number(heightInput.value)))) });
-      markPreset();
-    },
-  });
+  // Spielfeld: Zahlenfeld mit Pfeilchen; Eingaben schon beim Tippen begrenzen (ganze Zahlen,
+  // nie über dem Maximum). Das Minimum greift beim Verlassen des Feldes, damit man z. B.
+  // „1“ → „128“ tippen kann.
+  const sizeInput = (key: 'width' | 'height') => {
+    const lim = LIMITS[key];
+    const el: HTMLInputElement = h('input', {
+      class: 'input input-num',
+      type: 'number',
+      min: lim.min,
+      max: lim.max,
+      step: 1,
+      disabled: ro,
+      value: config[key],
+      title: `${lim.min} bis ${lim.max}`,
+      'aria-label': `${key === 'width' ? 'Breite' : 'Höhe'} (${lim.min}–${lim.max})`,
+      oninput: () => {
+        if (el.value === '') return;
+        const n = Math.trunc(Number(el.value));
+        const clipped = String(Math.min(lim.max, n));
+        if (clipped !== el.value) el.value = clipped;
+      },
+      onchange: () => {
+        // Feld wurde inzwischen ersetzt (z. B. durch „Standardwerte“): nichts mehr übernehmen
+        if (!el.isConnected) return;
+        const v = Math.round(Math.min(lim.max, Math.max(lim.min, Number(el.value) || config[key])));
+        el.value = String(v);
+        change({ [key]: v } as Partial<GameConfig>);
+        markPreset();
+      },
+    });
+    // Mausrad über dem Feld: ±1 (mit Umschalttaste ±10). Browser handhaben das sonst
+    // unterschiedlich (Firefox gar nicht, Chrome nur mit Fokus) – daher selbst umgesetzt.
+    el.addEventListener(
+      'wheel',
+      (e) => {
+        // Mit Umschalttaste melden manche Browser waagerechtes Scrollen (deltaX)
+        const delta = e.deltaY || e.deltaX;
+        if (el.disabled || delta === 0) return;
+        e.preventDefault(); // Panel nicht scrollen
+        const stepSize = e.shiftKey ? 10 : 1;
+        const cur = Number(el.value) || config[key];
+        const v = Math.min(lim.max, Math.max(lim.min, cur + (delta < 0 ? stepSize : -stepSize)));
+        if (v === config[key] && String(v) === el.value) return;
+        el.value = String(v);
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      { passive: false },
+    );
+    return el;
+  };
+  const widthInput = sizeInput('width');
+  const heightInput = sizeInput('height');
   const presets = radioGroup(h(
     'div',
     { class: 'segmented' },
@@ -166,8 +181,8 @@ export function gameSettingsRows(
       'Start',
       segmented(
         [
-          ['pattern', 'Muster'],
-          ['random', 'Zufall'],
+          ['pattern', 'Gleichmäßig'],
+          ['random', 'Zufällig'],
         ] as const,
         () => config.spawnMode,
         (v) => change({ spawnMode: v }),
@@ -267,7 +282,7 @@ export function gameSettingsRows(
   );
   const updateNitro = () => {
     durInput.disabled = rechInput.disabled = ro || !config.nitro.enabled;
-    durLabel.textContent = config.nitro.enabled ? `${config.nitro.durationSeconds.toLocaleString('de-DE')} s Dauer` : '—';
+    durLabel.textContent = config.nitro.enabled ? `${config.nitro.durationSeconds.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s Dauer` : '—';
     rechLabel.textContent = config.nitro.enabled ? `${config.nitro.rechargeSeconds} s Ladezeit` : '';
   };
   const nitroButtons = segmented(
@@ -283,7 +298,70 @@ export function gameSettingsRows(
     ro,
   );
   updateNitro();
-  rows.push(formRow('Nitro', nitroButtons, durInput, durLabel, rechInput, rechLabel));
+  // Beide Regler untereinander rechts neben dem An/Aus-Schalter
+  rows.push(
+    formRow(
+      'Nitro',
+      nitroButtons,
+      h(
+        'div',
+        { class: 'slider-stack' },
+        h('div', { class: 'slider-line' }, durInput, durLabel),
+        h('div', { class: 'slider-line' }, rechInput, rechLabel),
+      ),
+    ),
+  );
 
   return rows;
+}
+
+/**
+ * Sind die Spielregeln auf Standardwerten? Die Spielerzahl zählt nicht dazu; der Laufzeitbeitritt
+ * nur im Mehrspieler-Modus (`withLateJoin`).
+ */
+export function isDefaultRules(config: GameConfig, withLateJoin = false): boolean {
+  const key = (c: GameConfig) =>
+    JSON.stringify(normalizeConfig({ ...c, maxPlayers: 4, lateJoin: withLateJoin ? c.lateJoin : false }));
+  return key(config) === key(normalizeConfig());
+}
+
+/**
+ * Einklappbarer Bereich „Spieloptionen“ (standardmäßig zu) mit Hinweis „Standard“/„angepasst“
+ * im Titel und – wenn `onReset` angegeben ist – einem Button „Standardwerte“ am Ende.
+ */
+export function optionsSection(onReset?: () => void) {
+  const body = h('div', { class: 'more-settings-body' });
+  const stateEl = h('span', { class: 'more-settings-state' });
+  const resetBtn: HTMLButtonElement | null = onReset
+    ? h(
+        'button',
+        {
+          class: 'seg-btn',
+          onclick: () => {
+            onReset();
+            resetBtn?.focus();
+          },
+        },
+        'Standardwerte',
+      )
+    : null;
+  const el = h(
+    'details',
+    { class: 'more-settings' },
+    h('summary', {}, h('span', { class: 'more-settings-title' }, 'Spieloptionen'), stateEl),
+    body,
+  );
+  return {
+    el,
+    body,
+    /** Inhalt neu setzen (Einstellungszeilen; der Reset-Button kommt automatisch ans Ende). */
+    setRows(rows: HTMLElement[]): void {
+      body.replaceChildren(...rows, ...(resetBtn ? [h('div', { class: 'more-settings-actions' }, resetBtn)] : []));
+    },
+    setCustom(custom: boolean): void {
+      stateEl.textContent = custom ? 'angepasst' : 'Standard';
+      stateEl.classList.toggle('custom', custom);
+      if (resetBtn) resetBtn.disabled = !custom;
+    },
+  };
 }

@@ -68,6 +68,8 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
                 keyRow('F / Doppelklick', 'Ganzes Feld zeigen'),
                 keyRow('N · G · C · M', 'Namen · Glow · CRT-Filter · Ton'),
                 keyRow('P / ESC', 'Pause / Menü (Einzelspiel)'),
+                keyRow('Splitscreen · Spieler 1', 'WASD lenken · linke Umschalttaste (oder Tab, <) schießen'),
+                keyRow('Splitscreen · Spieler 2', 'Pfeile lenken · Ziffernblock 0 (oder Ziffernblock-Enter, rechte Umschalttaste) schießen'),
                 keyRow('Menüs: Pfeile / Enter', 'Element wählen / bestätigen (Leertaste löst keine Buttons aus)'),
               ),
             ),
@@ -94,7 +96,11 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
             h('p', {}, 'Extras liegen eine Weile auf dem Feld und blinken, bevor sie verschwinden. Ein Ring um den Kopf zeigt die Restzeit. Gleiche Extras verlängern sich, verschiedene wirken zusammen.'),
             extra('triple', 'Triple Shot', 'Jeder Schuss wird zur Salve aus drei Projektilen – damit brichst du durch mehrere Wände hintereinander.'),
             extra('shield', 'Schild', 'Fahre durch Spuren hindurch und zerstöre sie dabei. Arena-Wände bleiben tödlich.'),
-            extra('heavy', 'Heavy Shot', 'Rote, glühende Projektile sprengen auch die Nachbarfelder weg. Ein Treffer direkt auf einen Kopf ist tödlich.'),
+            extra(
+              'heavy',
+              'Heavy Shot',
+              'Rote, glühende Projektile explodieren und sprengen auch die Nachbarfelder weg. Die Explosion ist für Gegnerköpfe im 3×3-Bereich tödlich – und das Projektil zündet von selbst, sobald es neben einem Gegnerkopf vorbeifliegt. Nur ein Schild schützt.',
+            ),
           ),
           h(
             'section',
@@ -107,7 +113,7 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
             'section',
             {},
             h('h3', { class: 'mp-heading' }, 'Spielmodi'),
-            h('p', {}, 'Lokales Spiel: du gegen KIs. Multiplayer: mit anderen online, freie Plätze mit KIs. KI-Arena: Python-KIs spielen gegeneinander.'),
+            h('p', {}, 'Lokales Spiel: du gegen KIs – oder zu zweit am selben Rechner (Spieler: 2 · Splitscreen), auf Wunsch mit KIs. Multiplayer: mit anderen online, freie Plätze mit KIs. KI-Arena: Python-KIs spielen gegeneinander.'),
           ),
           h(
             'section',

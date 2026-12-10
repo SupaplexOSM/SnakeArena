@@ -30,8 +30,15 @@ export interface PlayerRecord {
   nitroPotential?: number;
   segmentsDestroyed: number;
   extras: Record<ExtraType, number>;
-  /** Laufzeitfehler/Zeitüberschreitungen der KI. */
+  /** Laufzeitfehler der KI (ältere Daten zählen Zeitüberschreitungen mit). */
   errors: number;
+  /** Ticks ohne rechtzeitige Antwort der KI (Ersatz: geradeaus); fehlt in älteren Daten. */
+  timeouts?: number;
+  /**
+   * Im Tick des Ausscheidens fuhr die KI ohne eigenen Steuerbefehl geradeaus: wegen
+   * Zeitüberschreitung (`timeout`) oder Fehler (`error`). Die Todesursache bleibt `deathCause`.
+   */
+  fallbackDeath?: 'timeout' | 'error';
   /** Letzte Fehlermeldung der KI in diesem Spiel (gekürzt). */
   lastError?: string | null;
   avgMs: number;

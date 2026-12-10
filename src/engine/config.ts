@@ -136,7 +136,7 @@ export function shootCooldownTicks(config: Pick<GameConfig, 'tickMs' | 'shotsPer
  * Version der Spielregeln. Bei jeder Regeländerung erhöhen: Replays älterer Versionen lassen
  * sich dann nicht mehr korrekt abspielen und werden übersprungen.
  */
-export const ENGINE_VERSION = 4;
+export const ENGINE_VERSION = 5;
 
 /** Standardkonfiguration der globalen KI-Turniere. */
 export const TOURNAMENT_CONFIG: Readonly<Partial<GameConfig>> = Object.freeze({

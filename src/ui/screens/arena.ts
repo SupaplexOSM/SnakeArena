@@ -121,6 +121,19 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       },
     );
 
+    // Laufendes Spiel (oder Ergebnis-Pause) überspringen
+    const nextBtn = h(
+      'button',
+      { class: 'seg-btn', title: 'Zum nächsten Spiel springen', onclick: () => void startNext(true) },
+      'Nächstes Spiel ▶',
+    );
+    // Nur sichtbar, wenn die Ansicht gezoomt, verschoben oder einer Schlange gefolgt ist
+    const overviewBtn = h(
+      'button',
+      { class: 'seg-btn hidden', title: 'Ganzes Spielfeld zeigen (auch Doppelklick oder F)', onclick: () => camera.fit() },
+      'Übersicht',
+    );
+
     const rangeLabel = h('span', { class: 'value' });
     const minInput = h('input', { type: 'range', min: 2, max: 16, value: settings.minPlayers, 'aria-label': 'Mindestens' });
     const maxInput = h('input', { type: 'range', min: 2, max: 16, value: settings.maxPlayers, 'aria-label': 'Höchstens' });
@@ -166,13 +179,13 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         h(
           'header',
           { class: 'hud arena-hud' },
-          h('div', { class: 'hud-stats' }, h('span', { class: 'hud-title' }, 'KI-Arena'), modeSeg, speedSeg, localControls),
+          h('div', { class: 'hud-stats' }, h('span', { class: 'hud-title' }, 'KI-Arena'), modeSeg, speedSeg, nextBtn, localControls),
           h(
             'div',
             { class: 'hud-stats' },
             h('span', { class: 'hud-label' }, 'Zeit'),
             timeEl,
-            h('button', { class: 'seg-btn', onclick: () => camera.fit() }, 'Übersicht'),
+            overviewBtn,
             h('button', { class: 'seg-btn', onclick: () => nav.go(statsScreen()) }, 'Statistik'),
             h('button', { class: 'seg-btn', onclick: () => nav.go(menuScreen) }, 'Menü'),
           ),
@@ -477,6 +490,8 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
           time: now,
         });
       }
+      const showOverview = !camera.isOverview;
+      if (overviewBtn.classList.contains('hidden') === showOverview) overviewBtn.classList.toggle('hidden', !showOverview);
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);

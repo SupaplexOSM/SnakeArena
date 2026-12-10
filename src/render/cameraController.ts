@@ -12,11 +12,27 @@ const HEAD_PICK_PX = 48;
  * - Klick auf oder nahe einen Kopf folgt dieser Schlange (Fangradius wächst beim Herauszoomen);
  *   Zoomen bleibt möglich, Ziehen löst die Verfolgung
  * - Doppelklick bzw. Taste F zeigt wieder das ganze Feld
+ *
+ * Eine verfolgte Schlange bleibt immer in der Mitte des freien Sichtbereichs, auch wenn dabei der
+ * Spielfeldrand ins Bild kommt. Die freie Kamera federt dagegen an den Feldrand zurück.
  */
+
+/** Von Bedienelementen verdeckte Ränder des Canvas in CSS-Pixeln (Touch-Steuerung). */
+export interface ViewInsets {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export const NO_INSETS: ViewInsets = { left: 0, right: 0, top: 0, bottom: 0 };
+
 export class CameraController {
   camera: Camera = { cx: 0, cy: 0, scale: 10 };
   /** ID der verfolgten Schlange oder `null`. */
   followId: number | null = null;
+  /** Verdeckte Ränder: Übersicht und Verfolgung richten sich nach dem freien Bereich dazwischen. */
+  insets: ViewInsets = NO_INSETS;
   /** Wird aufgerufen, wenn sich die Verfolgung ändert (für die Anzeige). */
   onFollowChange: (id: number | null) => void = () => {};
 
@@ -57,6 +73,11 @@ export class CameraController {
     if (sizeChanged) this.fit();
   }
 
+  /** Zeigt die Kamera gerade das ganze Feld (keine Verfolgung, nicht gezoomt/verschoben)? */
+  get isOverview(): boolean {
+    return this.fitted;
+  }
+
   fit(): void {
     this.follow(null);
     this.fitted = true;
@@ -94,8 +115,10 @@ export class CameraController {
   update(viewW: number, viewH: number, dt = 16, now = performance.now()): Camera {
     if (!this.state) return this.camera;
     const { width: w, height: h, wrap } = this.state.grid;
+    const ins = this.insets;
     if (this.fitted) {
-      this.camera = fitCamera(w, h, viewW, viewH);
+      this.camera = fitCamera(w, h, Math.max(1, viewW - ins.left - ins.right), Math.max(1, viewH - ins.top - ins.bottom));
+      this.shiftToFreeArea(this.camera);
       return this.camera;
     }
     if (this.followId !== null) {
@@ -105,8 +128,11 @@ export class CameraController {
         const k = 1 - Math.exp(-dt / 70);
         // Ziel ist der gleitende Kopf, nicht die springende Kopfzelle – sonst ruckelt das Bild.
         const m = headMotion(this.state, s.id, now);
-        let dx = m.x + 0.5 - this.camera.cx;
-        let dy = m.y + 0.5 - this.camera.cy;
+        // Mitte des freien Bereichs (bei Touch-Steuerung etwas oberhalb der Canvas-Mitte)
+        const target = { cx: m.x + 0.5, cy: m.y + 0.5, scale: this.camera.scale };
+        this.shiftToFreeArea(target);
+        let dx = target.cx - this.camera.cx;
+        let dy = target.cy - this.camera.cy;
         if (wrap) {
           // Über den Rand hinweg den kürzeren Weg nehmen.
           dx -= Math.round(dx / w) * w;
@@ -116,16 +142,24 @@ export class CameraController {
         this.camera.cy += dy * k;
       }
     }
-    this.constrain(viewW, viewH);
+    this.constrain(viewW, viewH, dt);
     return this.camera;
   }
 
+  /** Verschiebt die Kamera so, dass ihr Ziel in der Mitte des nicht verdeckten Bereichs liegt. */
+  private shiftToFreeArea(cam: Camera): void {
+    const ins = this.insets;
+    cam.cx += (ins.right - ins.left) / 2 / cam.scale;
+    cam.cy += (ins.bottom - ins.top) / 2 / cam.scale;
+  }
+
   /**
-   * Feste Wände: Die Kamera darf sich höchstens so weit bewegen, dass der Spielfeldrand am
-   * Bildschirmrand liegt (ist das Feld kleiner als der Bildschirm, bleibt es ganz sichtbar).
+   * Feste Wände: Die freie Kamera federt zurück, bis der Spielfeldrand höchstens am Bildschirmrand
+   * liegt (ist das Feld kleiner als der Bildschirm, bleibt es ganz sichtbar). Beim Verfolgen und
+   * während des Ziehens gibt es keine Grenze – die verfolgte Schlange bleibt so immer mittig.
    * Durchlässige Ränder: Das Feld wiederholt sich – die Position wird nur ins Feld zurückgerechnet.
    */
-  private constrain(viewW: number, viewH: number): void {
+  private constrain(viewW: number, viewH: number, dt: number): void {
     if (!this.state) return;
     const { width: w, height: h, wrap } = this.state.grid;
     const cam = this.camera;
@@ -139,8 +173,11 @@ export class CameraController {
     const halfW = viewW / 2 / cam.scale - margin;
     const halfH = viewH / 2 / cam.scale - margin;
     const clamp = (v: number, a: number, b: number) => Math.min(Math.max(a, b), Math.max(Math.min(a, b), v));
-    cam.cx = clamp(cam.cx, halfW, w - halfW);
-    cam.cy = clamp(cam.cy, halfH, h - halfH);
+    if (this.followId !== null || this.drag?.moved) return;
+    // Weich zurückfedern statt springen (z. B. nach dem Lösen einer Verfolgung am Rand)
+    const k = 1 - Math.exp(-dt / 90);
+    cam.cx += (clamp(cam.cx, halfW, w - halfW) - cam.cx) * k;
+    cam.cy += (clamp(cam.cy, halfH, h - halfH) - cam.cy) * k;
   }
 
   screenToCell(sx: number, sy: number): { x: number; y: number } {

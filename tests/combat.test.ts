@@ -166,6 +166,96 @@ describe('Projektile', () => {
     expect(kindAt(g, 8, 6)).toBe(CELL_WALL);
   });
 
+  it('Heavy-Explosion tötet ungeschützte Gegnerköpfe auf den Nachbarfeldern', () => {
+    const g = game([
+      { x: 5, y: 5, dir: RIGHT },
+      { x: 9, y: 3, dir: DOWN },
+      { x: 25, y: 15, dir: UP },
+    ]);
+    applyExtra(g, g.snakes[0]!, 'heavy');
+    put(g, 8, 5, CELL_TRAIL, 2);
+    step(g, [shoot, go, go]); // Projektil (6,5),(7,5); S1 -> (9,4)
+    const ev = step(g, [go, go, go]); // Einschlag (8,5): S1 auf (9,4) ist Nachbar
+    expect(ev.explosions).toEqual([{ x: 8, y: 5, owner: 0 }]);
+    expect(g.snakes[1]!.alive).toBe(false);
+    expect(g.snakes[1]!.deathCause).toBe('heavy');
+    expect(g.snakes[1]!.killerId).toBe(0);
+    expect(g.snakes[0]!.stats.heavyKills).toBe(1);
+  });
+
+  it('Heavy-Explosion verschont den Schützen', () => {
+    const g = game(twoSnakes());
+    applyExtra(g, g.snakes[0]!, 'heavy');
+    put(g, 6, 5, CELL_TRAIL, 1);
+    const ev = step(g, [shoot, go]); // Einschlag (6,5) direkt vor dem eigenen Kopf
+    expect(ev.explosions).toEqual([{ x: 6, y: 5, owner: 0 }]);
+    expect(g.snakes[0]!.alive).toBe(true);
+    expect([g.snakes[0]!.x, g.snakes[0]!.y]).toEqual([6, 5]);
+  });
+
+  it('Heavy-Explosion verschont Köpfe mit Schild', () => {
+    const g = game([
+      { x: 5, y: 5, dir: RIGHT },
+      { x: 9, y: 3, dir: DOWN },
+      { x: 25, y: 15, dir: UP },
+    ]);
+    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyExtra(g, g.snakes[1]!, 'shield');
+    put(g, 8, 5, CELL_TRAIL, 2);
+    step(g, [shoot, go, go]);
+    const ev = step(g, [go, go, go]); // Einschlag (8,5), S1 mit Schild auf (9,4)
+    expect(ev.explosions).toHaveLength(1);
+    expect(g.snakes[1]!.alive).toBe(true);
+  });
+
+  it('Annäherungszünder: Heavy-Projektil explodiert neben einem Gegnerkopf', () => {
+    const g = game([
+      { x: 5, y: 5, dir: RIGHT },
+      { x: 9, y: 6, dir: RIGHT },
+      { x: 25, y: 15, dir: UP },
+    ]);
+    applyExtra(g, g.snakes[0]!, 'heavy');
+    step(g, [shoot, go, go]); // Projektil (6,5),(7,5); S1 -> (10,6)
+    const ev = step(g, [go, go, go]); // (8,5) frei, (9,5) liegt neben (10,6) → Zündung
+    expect(ev.explosions).toEqual([{ x: 9, y: 5, owner: 0 }]);
+    expect(g.snakes[1]!.alive).toBe(false);
+    expect(g.snakes[1]!.deathCause).toBe('heavy');
+    expect(g.projectiles).toHaveLength(0);
+  });
+
+  it('Annäherungszünder reagiert nicht auf Köpfe mit Schild', () => {
+    const g = game([
+      { x: 5, y: 5, dir: RIGHT },
+      { x: 9, y: 6, dir: RIGHT },
+      { x: 25, y: 15, dir: UP },
+    ]);
+    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyExtra(g, g.snakes[1]!, 'shield');
+    step(g, [shoot, go, go]);
+    const ev = step(g, [go, go, go]);
+    expect(ev.explosions).toHaveLength(0);
+    expect(g.snakes[1]!.alive).toBe(true);
+    expect(g.projectiles).toHaveLength(1);
+  });
+
+  it('gekreuzte Bahnen: Kopf fährt (per Nitro) in ein gerade durchflogenes Feld', () => {
+    const g = game([
+      { x: 5, y: 5, dir: RIGHT },
+      { x: 7, y: 3, dir: DOWN },
+      { x: 25, y: 15, dir: UP },
+    ]);
+    applyExtra(g, g.snakes[0]!, 'heavy');
+    g.snakes[1]!.nitro = g.timing.nitroMax;
+    // Projektil fliegt (6,5),(7,5); S1 ist vorher 2 Felder entfernt (kein Zünder) und fährt per
+    // Nitro über (7,4) nach (7,5) – genau durch die Bahn.
+    const ev = step(g, [shoot, { turn: 0, shoot: false, nitro: true }, go]);
+    expect(g.snakes[1]!.alive).toBe(false);
+    expect(g.snakes[1]!.deathCause).toBe('heavy');
+    expect(g.snakes[1]!.killerId).toBe(0);
+    expect(ev.explosions).toEqual([{ x: 7, y: 5, owner: 0 }]);
+    expect(g.projectiles).toHaveLength(0);
+  });
+
   it('Projektile prallen an der Arena-Wand ab', () => {
     const g = game(twoSnakes());
     put(g, 7, 5, CELL_WALL, -1);
@@ -185,6 +275,26 @@ describe('Projektile', () => {
     for (let i = 0; i < 8; i++) step(g, [go, go]);
     for (const x of [20, 22, 24]) expect(kindAt(g, x, 5)).toBe(CELL_EMPTY);
     expect(g.snakes[0]!.stats.segmentsDestroyed).toBe(3);
+  });
+});
+
+describe('Ersatzaktionen (Timeout/Fehler)', () => {
+  it('zählen pro Schlange und markieren das Ausscheiden im selben Tick', () => {
+    const g = game([
+      { x: 5, y: 5, dir: RIGHT },
+      { x: 28, y: 10, dir: RIGHT },
+      { x: 15, y: 15, dir: UP },
+    ]);
+    step(g, [{ turn: 0, shoot: false, fallback: 'timeout' }, go, { turn: 0, shoot: false, fallback: 'error' }]);
+    expect(g.snakes[0]!.stats.timeouts).toBe(1);
+    expect(g.snakes[2]!.stats.errorTicks).toBe(1);
+    expect(g.snakes[0]!.fallbackDeath).toBeUndefined();
+    // S1 fährt mit Timeout-Ersatz (geradeaus) in die rechte Wand
+    step(g, [go, { turn: 0, shoot: false, fallback: 'timeout' }, go]);
+    expect(g.snakes[1]!.alive).toBe(false);
+    expect(g.snakes[1]!.deathCause).toBe('wall');
+    expect(g.snakes[1]!.fallbackDeath).toBe('timeout');
+    expect(g.snakes[1]!.stats.timeouts).toBe(1);
   });
 });
 

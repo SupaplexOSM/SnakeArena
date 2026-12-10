@@ -808,6 +808,23 @@ class GameState:
                 break
         return path
 
+    def blast_zone(self, projectile: Projectile, ticks: int = 1) -> set:
+        """
+        Felder, auf denen ein Heavy-Projektil in den nächsten ``ticks`` Ticks einen ungeschützten Kopf
+        tötet: seine Bahn (``projectile_path``) plus alle 8 Nachbarfelder davon. Heavy-Projektile
+        zünden neben Gegnerköpfen und ihre 3×3-Explosion ist tödlich. Für normale Projektile leer.
+        """
+        if not projectile.heavy:
+            return set()
+        zone = set()
+        for x, y in self.projectile_path(projectile, ticks):
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    nx, ny = self.normalize(x + dx, y + dy)
+                    if self.in_bounds(nx, ny):
+                        zone.add((nx, ny))
+        return zone
+
     def __repr__(self) -> str:
         return f"GameState(tick={self.tick}, size={self.width}x{self.height}, wrap={self.wrap}, snakes={len(self.snakes)})"
 

@@ -29,7 +29,6 @@ on:
 
 permissions:
   contents: write # Branch "stats" schreiben
-  actions: write # eigenen Workflow aktiv halten (siehe unten)
   pages: write # für den anschließenden Deploy
   id-token: write
 
@@ -81,15 +80,6 @@ jobs:
           git add -A
           git commit -qm "Turnier-Statistik $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" stats
-
-      - name: Geplanten Workflow aktiv halten
-        # GitHub pausiert geplante Workflows nach 60 Tagen ohne Repository-Aktivität. Ob Commits
-        # des Bots als Aktivität zählen, ist nicht dokumentiert – das erneute Aktivieren setzt
-        # den Zähler zurück. Ein Fehler hier bricht den Lauf nicht ab.
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/tournament.yml/enable"
 
   deploy:
     needs: play

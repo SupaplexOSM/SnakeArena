@@ -134,12 +134,19 @@ export interface RawActionResult {
   nitro?: boolean | null;
   ms: number;
   error?: string;
+  /** Zeitlimit überschritten: Ersatzaktion „geradeaus“. */
+  timeout?: boolean;
 }
 
 export function decodeAction(raw: RawActionResult | undefined): Action {
   if (!raw) return { turn: 0, shoot: false };
+  if (raw.timeout) return TIMEOUT_ACTION;
+  if (raw.error) return { turn: 0, shoot: false, fallback: 'error' };
   const turn = raw.turn === -1 || raw.turn === 1 ? (raw.turn as Turn) : 0;
   const action: Action = { turn, shoot: raw.shoot === true };
   if (raw.nitro === true || raw.nitro === false) action.nitro = raw.nitro;
   return action;
 }
+
+/** Ersatzaktion, wenn eine KI nicht rechtzeitig geantwortet hat. */
+export const TIMEOUT_ACTION: Action = { turn: 0, shoot: false, fallback: 'timeout' };

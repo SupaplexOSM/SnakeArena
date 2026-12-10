@@ -24,6 +24,11 @@ export interface Action {
    * weggelassen = Zustand beibehalten.
    */
   nitro?: boolean;
+  /**
+   * Ersatzaktion („geradeaus“), weil die KI nicht rechtzeitig geantwortet (`timeout`) oder einen
+   * Fehler geworfen hat (`error`). Ändert nichts am Spielablauf, wird nur für die Statistik gezählt.
+   */
+  fallback?: 'timeout' | 'error';
 }
 
 export const IDLE_ACTION: Readonly<Action> = Object.freeze({ turn: 0, shoot: false });

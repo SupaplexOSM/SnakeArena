@@ -60,7 +60,10 @@ export function buildRecord(
           ) / 10,
         segmentsDestroyed: s.stats.segmentsDestroyed,
         extras: { ...s.stats.extras },
-        errors: bot?.errors ?? 0,
+        // Fehler zählt die KI-Laufzeit; ohne deren Bericht die im Spiel erkannten Fehler-Ticks
+        errors: bot?.errors ?? s.stats.errorTicks,
+        timeouts: s.stats.timeouts,
+        ...(s.fallbackDeath ? { fallbackDeath: s.fallbackDeath } : {}),
         lastError: bot?.lastError ? bot.lastError.slice(0, 200) : null,
         avgMs: bot?.avgMs ?? 0,
         ...(aborted && s.alive ? { unfinished: true } : {}),

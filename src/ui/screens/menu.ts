@@ -45,7 +45,7 @@ export const menuScreen: Screen = (root: HTMLElement, nav: Nav) => {
         h('h1', { class: 'title' }, h('span', { class: 'title-snake' }, 'SNAKE'), h('span', { class: 'title-arena' }, 'ARENA')),
         h('p', { class: 'blink press-start' }, 'PRESS ENTER'),
         menu,
-        h('p', { class: 'footer' }, 'v0.2'),
+        h('p', { class: 'footer' }, 'v0.3'),
       ),
     ),
   );

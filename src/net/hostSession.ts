@@ -4,6 +4,7 @@ import {
   createGame,
   findJoinSpawn,
   joinSnake,
+  LIMITS,
   normalizeConfig,
   randomSeed,
   retireSnake,
@@ -218,11 +219,32 @@ export class HostSession extends Emitter<SessionEvents> {
     this.broadcastLobby();
   }
 
-  addAi(aiId = DEFAULT_AI_ID): void {
+  /**
+   * Anzahl der Plätze (= max. Spielerzahl) ändern. Fallen dabei besetzte Plätze weg, werden die
+   * hintersten Spieler bzw. KIs aus dem Spiel genommen; der Host (Platz 1) bleibt immer.
+   */
+  setMaxPlayers(n: number): void {
+    if (this.lobby.status !== 'lobby') return;
+    const max = Math.round(Math.min(LIMITS.maxPlayers.max, Math.max(LIMITS.maxPlayers.min, n)));
+    for (const slot of this.lobby.slots.slice(max)) {
+      if (slot.host) continue;
+      if (slot.kind === 'human' && slot.peerId) {
+        this.room.send(CH.reject, { reason: 'Der Host hat die Spielerzahl verringert.' }, slot.peerId);
+        this.inputs.delete(slot.peerId);
+      }
+    }
+    this.lobby.slots = this.lobby.slots.filter((s, i) => i < max || s.host);
+    this.lobby.config = { ...this.lobby.config, maxPlayers: Math.max(max, this.lobby.slots.length) };
+    this.renameAis();
+    this.broadcastLobby();
+  }
+
+  addAi(aiId = DEFAULT_AI_ID, color?: string): void {
     if (this.lobby.status !== 'lobby' || this.lobby.slots.length >= this.lobby.config.maxPlayers) return;
     const def = findAi(aiId) ?? findAi(DEFAULT_AI_ID);
     if (!def) return;
-    this.lobby.slots.push({ slotId: newSlotId(), kind: 'ai', aiId: def.id, name: def.name, color: freeColor(this.usedColors()) });
+    const slotColor = color ? this.uniqueColor(color) : freeColor(this.usedColors());
+    this.lobby.slots.push({ slotId: newSlotId(), kind: 'ai', aiId: def.id, name: def.name, color: slotColor });
     this.renameAis();
     this.broadcastLobby();
   }
@@ -233,6 +255,14 @@ export class HostSession extends Emitter<SessionEvents> {
     if (!slot || !def || this.lobby.status !== 'lobby') return;
     slot.aiId = def.id;
     this.renameAis();
+    this.broadcastLobby();
+  }
+
+  /** Farbe eines KI-Platzes ändern (Menschen wählen ihre Farbe selbst). */
+  setSlotColor(slotId: string, color: string): void {
+    const slot = this.lobby.slots.find((s) => s.slotId === slotId && s.kind === 'ai');
+    if (!slot || this.lobby.status !== 'lobby') return;
+    slot.color = this.uniqueColor(color, slot.slotId);
     this.broadcastLobby();
   }
 
@@ -415,6 +445,7 @@ export class HostSession extends Emitter<SessionEvents> {
     this.directory?.stopAnnouncing();
     await new Promise((r) => setTimeout(r, 50));
     await this.room.leave();
-    this.emit('closed', 'Spiel beendet');
+    // Kein 'closed' an sich selbst: Der Host hat das Spiel ja gerade bewusst verlassen; sonst
+    // würde die noch offene Ansicht einen überflüssigen Hinweis „Spiel beendet“ einblenden.
   }
 }

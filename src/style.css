@@ -1,4 +1,8 @@
 :root {
+  /* Einheitliche Höhe für Buttons, Dropdowns und Zahlenfelder in Formularen */
+  --control-h: 30px;
+  /* Breite der Farbfelder (8 × 22 px + 7 × 6 px Abstand) */
+  --swatches-w: 218px;
   --bg: #05010d;
   --bg-panel: rgba(12, 4, 32, 0.92);
   --cyan: #00e5ff;
@@ -284,11 +288,15 @@ body {
 .hint {
   color: var(--muted);
   font-size: 7px;
+  line-height: 1.8;
   flex-basis: 100%;
 }
+/* Regler einheitlich so breit wie Spieler-Dropdown und Umschalter (Arena-Doppelregler eigens) */
 input[type='range'] {
   accent-color: var(--magenta);
-  width: 200px;
+  box-sizing: border-box;
+  width: var(--swatches-w);
+  margin-inline: 0;
 }
 
 .swatches {
@@ -297,23 +305,33 @@ input[type='range'] {
   gap: 6px;
 }
 .swatch {
+  position: relative;
   width: 22px;
   height: 22px;
   border: 2px solid #000;
   cursor: pointer;
   padding: 0;
 }
+/* Unsichtbare Trefferfläche bis zur Mitte der Lücke (Abstand 6 px): Zwischen zwei Feldern
+   gilt die Maus als über dem näheren – der Hover-Rahmen springt nicht weg */
+.swatch::after {
+  content: '';
+  position: absolute;
+  inset: -5px; /* 2 px Rand + 3 px halbe Lücke */
+}
 .swatch.selected {
   outline: 2px solid #fff;
   outline-offset: 2px;
   box-shadow: 0 0 10px currentColor;
 }
-/* Tastaturfokus: gelber Rahmen, unabhängig von der Auswahl erkennbar */
+/* Tastaturfokus: der eigene Rand wird gelb – ein Rahmen direkt am Feld, innerhalb des weißen
+   Auswahlrahmens, damit beides gleichzeitig erkennbar bleibt */
 .swatch:focus-visible {
-  outline: 2px solid var(--yellow);
-  outline-offset: 3px;
-  box-shadow: 0 0 10px currentColor;
-  transform: scale(1.15);
+  outline: none;
+  border-color: var(--yellow);
+}
+.swatch.selected:focus-visible {
+  outline: 2px solid #fff;
 }
 
 .segmented {
@@ -437,6 +455,58 @@ input[type='checkbox']:focus-visible,
   height: 100%;
   display: block;
 }
+/* ---------- Splitscreen ---------- */
+/* Canvas dehnt sich nicht zwischen left/right – daher feste Breite je Hälfte */
+.play-area.split .play-canvas.pane-left {
+  width: calc(50% - 1px);
+}
+.play-area.split .play-canvas.pane-right {
+  left: calc(50% + 1px);
+  width: calc(50% - 1px);
+}
+.play-area.split::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  background: rgba(0, 229, 255, 0.5);
+  pointer-events: none;
+}
+.hud-off {
+  display: none !important;
+}
+.side-hud {
+  position: absolute;
+  top: 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 9px;
+  background: rgba(5, 1, 13, 0.75);
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  pointer-events: none;
+  z-index: 1;
+}
+.side-hud.left {
+  left: 8px;
+}
+.side-hud.right {
+  right: 8px;
+}
+.side-hud.hidden {
+  display: none;
+}
+.side-hud-name {
+  margin-right: 4px;
+  text-shadow: 0 0 6px currentColor;
+}
+.play-area.two-humans .issues {
+  top: 52px;
+}
+
 .help {
   padding: 8px 16px;
   font-size: 7px;
@@ -574,22 +644,377 @@ input[type='checkbox']:focus-visible,
   gap: 6px 12px;
   flex-basis: 100%;
 }
-.opponent {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.opponent-no {
-  color: var(--muted);
-  font-size: 8px;
-  min-width: 16px;
-}
 .select {
   width: 100%;
-  font-size: 9px;
+  font-size: 10px;
   padding: 5px 6px;
   text-transform: none;
   cursor: pointer;
+}
+/* ---------- Eigene Dropdowns (siehe ui/retroSelect.ts) ---------- */
+.rsel {
+  display: contents;
+}
+.rsel-native {
+  display: none !important;
+}
+.rsel-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  padding-inline: 10px 8px;
+  /* Genug Zeilenhöhe, damit die obere Pixelzeile großer Buchstaben nicht abgeschnitten wird */
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rsel-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.rsel-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rsel-arrow {
+  flex: none;
+  font-size: 7px;
+  color: var(--cyan);
+  transition: transform 0.15s;
+}
+.rsel-btn.open {
+  border-color: var(--yellow);
+}
+.rsel-btn.open .rsel-arrow {
+  transform: rotate(180deg);
+}
+.rsel-btn:focus-visible {
+  outline: none;
+  border-color: var(--yellow);
+  box-shadow: 0 0 10px rgba(255, 230, 0, 0.35);
+}
+.ai-pick .rsel-btn:focus-visible {
+  box-shadow: none;
+}
+.rsel-list {
+  position: fixed;
+  z-index: 1000;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 4px 0;
+  font-family: var(--font);
+  font-size: 10px;
+  background: #05010d;
+  border: 2px solid var(--cyan);
+  box-shadow:
+    0 0 16px rgba(0, 229, 255, 0.35),
+    6px 6px 0 rgba(0, 0, 0, 0.7);
+  scrollbar-color: var(--muted) transparent;
+}
+.rsel-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px 9px 10px;
+  line-height: 1;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.rsel-mark {
+  font-size: 7px;
+  width: 8px;
+  color: var(--magenta);
+  visibility: hidden;
+}
+.rsel-option.selected {
+  color: var(--magenta);
+}
+.rsel-option.selected .rsel-mark {
+  visibility: visible;
+}
+.rsel-option.active {
+  background: rgba(255, 230, 0, 0.1);
+  color: var(--yellow);
+  text-shadow: 0 0 6px var(--yellow);
+}
+.rsel-option.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.rsel-option.option-action {
+  color: var(--cyan);
+  border-top: 1px dashed var(--muted);
+  margin-top: 4px;
+}
+.rsel-option.option-action.active {
+  color: var(--yellow);
+}
+/* In Formularen gleich hoch wie die Segment-Buttons daneben */
+.form-control .segmented {
+  box-sizing: border-box;
+  height: var(--control-h);
+}
+.form-control .select,
+.form-control .input-num {
+  box-sizing: border-box;
+  height: var(--control-h);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* Gegner: Nummer als festes Feld im Rahmen der Auswahl */
+.ai-pick {
+  display: flex;
+  align-items: stretch;
+  height: var(--control-h);
+  box-sizing: border-box;
+  border: 2px solid var(--muted);
+  background: #000;
+  cursor: pointer;
+}
+.ai-pick:focus-within {
+  border-color: var(--yellow);
+}
+.ai-pick-no {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  padding: 0 6px;
+  font-size: 10px;
+  color: var(--cyan);
+  border-right: 2px solid var(--muted);
+  background: rgba(0, 229, 255, 0.08);
+  user-select: none;
+}
+.ai-pick:focus-within .ai-pick-no {
+  border-right-color: var(--yellow);
+  color: var(--yellow);
+}
+.form-control .ai-pick .select {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+}
+.uploads-label {
+  color: var(--muted);
+  font-size: 8px;
+}
+
+/* Mehrzeilige Zeilen: Beschriftung auf Höhe der ersten Zeile */
+.form-row:has(.player-block),
+.form-row:has(> .form-control > .opponents) {
+  align-items: start;
+}
+.form-row:has(> .form-control > .player-block) > .form-label {
+  padding-top: 10px;
+}
+.form-row:has(> .form-control > .players) > .form-label {
+  padding-top: 10px;
+}
+.form-row:has(> .form-control > .opponents) > .form-label {
+  padding-top: 5px;
+}
+
+/* Spieler: Profilauswahl mit Farbfeldern direkt darunter */
+.player-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min-content;
+}
+.player-block .hint {
+  flex-basis: auto;
+}
+.player-block .profile-row {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.profile-row .select,
+.player-block .profile-row .select {
+  flex: none;
+  width: var(--swatches-w);
+  min-width: 0;
+}
+/* Etwas breiter, damit 1P und 2P nebeneinander passen (auch mit Scrollleiste) */
+.setup-panel {
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 32px));
+  max-width: none;
+}
+.setup-panel:has(.player-col + .player-col:not(.hidden)) {
+  width: min(840px, calc(100vw - 32px));
+}
+/* Neues Profil: Eingabefeld an der Stelle der Auswahl */
+.profile-row .profile-name-input {
+  display: none;
+  box-sizing: border-box;
+  height: var(--control-h);
+  flex: none;
+  width: var(--swatches-w);
+  font-size: 10px;
+  padding: 0 10px;
+  text-transform: uppercase;
+  cursor: text;
+  border-color: var(--yellow);
+}
+.profile-row.creating .profile-name-input {
+  display: block;
+}
+.profile-row.creating .rsel {
+  display: none;
+}
+/* Umschalter „0 / 1 / 2 (Splitscreen)“: so breit wie das Spieler-Dropdown, Restbreite für „0“ und „1“ */
+.humans-toggle {
+  box-sizing: border-box;
+  width: var(--swatches-w);
+}
+.humans-toggle .seg {
+  /* Drei Felder in 218 px: etwas weniger Innenabstand, nie umbrechen */
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+.humans-toggle .seg:not(:last-child) {
+  flex: 1 1 0;
+}
+/* Splitscreen: Spieler nebeneinander */
+.players {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 20px;
+  align-items: flex-start;
+}
+.player-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.player-col.hidden,
+.keys-hint.hidden {
+  display: none;
+}
+/* Tastenbelegung im Splitscreen: eine Zeile je Spieler */
+.keys-hint {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-left: 2px solid rgba(0, 229, 255, 0.5);
+  background: rgba(0, 229, 255, 0.05);
+  color: var(--text);
+  font-size: 8px;
+  line-height: 1.9;
+}
+/* Zweite Zeile eines Hinweises bündig unter „lenken mit …“, nicht unter „Spieler 2:“ */
+.keys-line {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 8px;
+}
+.keys-hint strong {
+  color: var(--cyan);
+  font-weight: normal;
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  flex: none;
+  background: transparent;
+  color: var(--text);
+  border: 2px solid var(--muted);
+  cursor: pointer;
+}
+.icon-btn:hover,
+.icon-btn:focus-visible {
+  outline: none;
+  color: var(--yellow);
+  border-color: var(--yellow);
+  box-shadow: 0 0 10px rgba(255, 230, 0, 0.4);
+}
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  color: var(--text);
+  border-color: var(--muted);
+  box-shadow: none;
+}
+
+/* Zwei Regler untereinander (z. B. Nitro) */
+.slider-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.slider-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Eingeklappte Einstellungen „Arena & Regeln“ */
+.more-settings {
+  border: 2px solid rgba(0, 229, 255, 0.35);
+  margin: 8px 0 0;
+}
+.more-settings > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--yellow);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+.more-settings > summary::-webkit-details-marker {
+  display: none;
+}
+.more-settings > summary::before {
+  content: '▶';
+  font-size: 8px;
+  color: var(--cyan);
+  transition: transform 0.15s;
+}
+.more-settings[open] > summary::before {
+  transform: rotate(90deg);
+}
+.more-settings > summary:hover,
+.more-settings > summary:focus-visible {
+  outline: none;
+  background: rgba(255, 230, 0, 0.06);
+  text-shadow: 0 0 8px var(--yellow);
+}
+.more-settings:has(> summary:focus-visible) {
+  border-color: var(--yellow);
+}
+.more-settings-state {
+  margin-left: auto;
+  font-size: 8px;
+  color: var(--muted);
+  text-transform: none;
+}
+.more-settings-state.custom {
+  color: var(--magenta);
+}
+.more-settings-body {
+  padding: 8px 14px 14px;
+}
+.more-settings-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 .uploads {
   display: flex;
@@ -637,6 +1062,12 @@ input[type='checkbox']:focus-visible,
   outline: none;
   color: var(--yellow);
   border-color: var(--yellow);
+}
+.seg-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  color: var(--text);
+  border-color: var(--muted);
 }
 .seg-btn.danger:hover {
   color: #ff3b3b;
@@ -1006,21 +1437,6 @@ input[type='checkbox']:focus-visible,
   align-items: center;
   flex-wrap: wrap;
 }
-.profile-row .select {
-  flex: 1;
-  min-width: 140px;
-  width: auto;
-}
-.profile-new {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-top: 8px;
-}
-.profile-new .input {
-  width: 180px;
-}
 @media (max-width: 1100px) {
   .stats-grid {
     grid-template-columns: 1fr;
@@ -1159,28 +1575,144 @@ input[type='checkbox']:focus-visible,
   flex-direction: column;
   gap: 6px;
 }
+/* Plätze im Lobby-Panel: Anzahl oben, darunter die Liste und der Status */
+.lobby-slots-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.lobby-slots-wrap .stats-note {
+  margin: 2px 0 0;
+}
+.form-row:has(.lobby-slots-wrap) {
+  align-items: start;
+}
+.form-row:has(.lobby-slots-wrap) > .form-label {
+  padding-top: 10px;
+}
+.lobby-slots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 8px 0 10px;
+}
+.lobby-slots-head .mp-heading {
+  margin: 0;
+}
+.lobby-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lobby-count .hud-label {
+  margin-right: 4px;
+}
+.lobby-count-value {
+  min-width: 28px;
+  text-align: center;
+  color: var(--cyan);
+  font-size: 12px;
+  text-shadow: 0 0 6px var(--cyan);
+}
+/* Platz: Nummer · Farbe · Name bzw. KI-Auswahl · Art · Entfernen/Einsetzen */
 .lobby-slot {
   display: grid;
-  grid-template-columns: 12px 1fr auto auto auto;
+  grid-template-columns: 20px 18px 1fr auto minmax(30px, auto);
   gap: 10px;
   align-items: center;
+  min-height: var(--control-h);
+  box-sizing: border-box;
   font-size: 9px;
   border: 1px solid rgba(138, 127, 181, 0.35);
-  padding: 6px 8px;
+  padding: 4px 8px;
 }
 .lobby-slot.own {
   border-color: var(--yellow);
 }
+.lobby-slot.free {
+  border-style: dashed;
+}
+.lobby-slot.free {
+  color: var(--muted);
+}
+/* Dezent: erst beim Überfahren bzw. Fokus deutlich */
+.lobby-add-ai {
+  justify-self: end;
+  font-family: var(--font);
+  font-size: 8px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 4px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lobby-add-ai:hover,
+.lobby-add-ai:focus-visible {
+  outline: none;
+  color: var(--yellow);
+  border-color: var(--yellow);
+  text-shadow: 0 0 6px var(--yellow);
+}
+.lobby-slot .chip-remove {
+  justify-self: center;
+}
+.lobby-no {
+  color: var(--muted);
+  font-size: 8px;
+  text-align: right;
+}
 .lobby-slot .select {
-  width: 150px;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  box-sizing: border-box;
+}
+.chip-color.empty {
+  background: transparent;
+  border: 1px dashed var(--muted);
+  box-shadow: none;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+}
+.lobby-slot .chip-color {
+  justify-self: center;
+}
+.lobby-color {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 2px solid #000;
+  cursor: pointer;
+  box-shadow: 0 0 6px currentColor;
+}
+.lobby-color:hover,
+.lobby-color:focus-visible,
+.lobby-color.open {
+  outline: 2px solid var(--yellow);
+  outline-offset: 2px;
+}
+.lobby-palette {
+  padding: 6px 8px 8px 38px;
 }
 .lobby-tag {
   color: var(--muted);
   font-size: 7px;
   text-transform: uppercase;
 }
-.lobby-add {
-  margin-top: 12px;
+/* Abgetrennte Zusatzzeilen unter einer Balkenliste (z. B. „davon nach Timeout“) */
+.bar-list-extra {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(138, 127, 181, 0.5);
+}
+.bar-list-extra .bar-label {
+  color: var(--muted);
 }
 .swatch.taken {
   opacity: 0.2;
@@ -1258,4 +1790,229 @@ input[type='checkbox']:focus-visible,
 }
 .menu-screen {
   overflow-y: auto;
+}
+
+/* ---------- Touch-Steuerung (Smartphone/Tablet, Querformat) ---------- */
+.touch-col,
+.touch-bottom,
+.rotate-hint {
+  display: none;
+}
+.toast .btn-small {
+  margin-left: 12px;
+  padding: 6px 10px;
+  font-size: 9px;
+}
+.toast:has(.btn) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+html.touch body {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html.touch .play-screen:not(.two-humans) {
+  --touch-col: clamp(64px, 12vw, 120px);
+  --touch-bottom: clamp(44px, 14vh, 72px);
+  --touch-gap: 8px;
+  display: grid;
+  grid-template-columns:
+    calc(var(--touch-col) + env(safe-area-inset-left))
+    minmax(0, 1fr)
+    calc(var(--touch-col) + env(safe-area-inset-right));
+  grid-template-rows: auto minmax(0, 1fr) calc(var(--touch-bottom) + env(safe-area-inset-bottom));
+  grid-template-areas:
+    'hud hud hud'
+    'left play right'
+    'left shoot right';
+}
+html.touch .play-screen:not(.two-humans) .hud {
+  grid-area: hud;
+  padding: 4px 8px;
+  gap: 4px 12px;
+}
+/* Die Spielfläche liegt unter den Buttons und nutzt den ganzen Bildschirm */
+html.touch .play-screen:not(.two-humans) .play-area {
+  grid-row: 2 / 4;
+  grid-column: 1 / 4;
+}
+html.touch .play-screen:not(.two-humans) .help {
+  display: none;
+}
+html.touch .play-screen:not(.two-humans) .touch-col,
+html.touch .play-screen:not(.two-humans) .touch-bottom {
+  z-index: 5;
+  pointer-events: none;
+}
+html.touch .play-screen:not(.two-humans) .touch-col {
+  display: grid;
+  grid-template-rows: 1fr 1.2fr 1fr;
+  gap: var(--touch-gap);
+  padding: var(--touch-gap);
+}
+html.touch .play-screen:not(.two-humans) .touch-left {
+  grid-area: left;
+  padding-left: calc(var(--touch-gap) + env(safe-area-inset-left));
+}
+html.touch .play-screen:not(.two-humans) .touch-right {
+  grid-area: right;
+  padding-right: calc(var(--touch-gap) + env(safe-area-inset-right));
+}
+html.touch .play-screen:not(.two-humans) .touch-bottom {
+  grid-area: shoot;
+  display: flex;
+  gap: var(--touch-gap);
+  padding: var(--touch-gap) 0 calc(var(--touch-gap) + env(safe-area-inset-bottom));
+}
+/* Halbtransparente Schaltflächen über dem Spielfeld */
+.touch-btn {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid rgba(0, 229, 255, 0.3);
+  border-radius: 6px;
+  background: rgba(0, 229, 255, 0.07);
+  color: rgba(0, 229, 255, 0.6);
+  touch-action: none;
+  cursor: pointer;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+.touch-btn svg {
+  width: 45%;
+  max-width: 44px;
+  fill: currentColor;
+}
+.touch-btn.pressed {
+  background: rgba(255, 230, 0, 0.22);
+  color: var(--yellow);
+  border-color: rgba(255, 230, 0, 0.7);
+}
+.touch-small {
+  flex: 0 0 var(--touch-bottom);
+  color: rgba(232, 226, 255, 0.5);
+  border-color: rgba(138, 127, 181, 0.35);
+  background: rgba(138, 127, 181, 0.06);
+  font-size: 8px;
+}
+.touch-shoot {
+  flex: 1;
+  border-color: rgba(255, 43, 214, 0.35);
+  background: rgba(255, 43, 214, 0.07);
+  color: rgba(255, 43, 214, 0.7);
+  letter-spacing: 2px;
+}
+.touch-shoot.pressed {
+  background: rgba(255, 43, 214, 0.3);
+  color: var(--magenta);
+  border-color: rgba(255, 43, 214, 0.8);
+}
+/* Hinweise nicht unter der Schusstaste verstecken */
+html.touch .play-screen:not(.two-humans) .toast {
+  bottom: calc(var(--touch-bottom) + env(safe-area-inset-bottom) + 8px);
+}
+/* Im Spiel: Overlays dürfen nicht über die verkleinerte Spielfläche hinausragen */
+html.touch .play-area .panel {
+  max-height: calc(100% - 12px);
+  padding: 12px 16px;
+}
+html.touch .play-area .panel-title {
+  margin-bottom: 8px;
+}
+html.touch .play-area .panel-actions {
+  margin-top: 12px;
+}
+@media (max-height: 500px) {
+  html.touch .play-screen:not(.two-humans) .hud-players {
+    display: none;
+  }
+  html.touch .play-area .results th,
+  html.touch .play-area .results td {
+    padding: 2px 8px;
+  }
+}
+/* Hochformat: Spiel verdecken, bis das Gerät gedreht ist */
+@media (orientation: portrait) {
+  html.touch .rotate-hint {
+    position: absolute;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    padding: 24px;
+    text-align: center;
+    color: var(--yellow);
+    background: var(--bg);
+  }
+  .rotate-icon {
+    width: 40px;
+    height: 64px;
+    border: 3px solid var(--cyan);
+    border-radius: 6px;
+    box-shadow: 0 0 12px rgba(0, 229, 255, 0.5);
+    animation: rotate-hint 2s ease-in-out infinite;
+  }
+}
+@keyframes rotate-hint {
+  0%,
+  30% {
+    transform: rotate(0deg);
+  }
+  60%,
+  100% {
+    transform: rotate(-90deg);
+  }
+}
+
+/* ---------- Maus-Hover: gleiches gelbes Feedback wie beim Tastaturfokus ---------- */
+.segmented:has(.seg:hover:not(:disabled)) {
+  border-color: var(--yellow);
+  box-shadow: 0 0 12px rgba(255, 230, 0, 0.45);
+}
+.seg:hover:not(:disabled) {
+  position: relative;
+  z-index: 1;
+  outline: 3px solid var(--yellow);
+  outline-offset: -3px;
+}
+.seg:not(.selected):hover:not(:disabled) {
+  text-shadow: 0 0 8px var(--yellow);
+}
+.swatch:hover:not(:disabled) {
+  border-color: var(--yellow);
+}
+.input:hover:not(:disabled) {
+  border-color: var(--yellow);
+  box-shadow: 0 0 10px rgba(255, 230, 0, 0.35);
+}
+.ai-pick:hover {
+  border-color: var(--yellow);
+  box-shadow: 0 0 10px rgba(255, 230, 0, 0.35);
+}
+.ai-pick:hover .ai-pick-no {
+  border-right-color: var(--yellow);
+  color: var(--yellow);
+}
+.ai-pick .input:hover:not(:disabled) {
+  box-shadow: none;
+}
+input[type='range']:hover:not(:disabled),
+input[type='checkbox']:hover:not(:disabled) {
+  outline: 2px solid var(--yellow);
+  outline-offset: 2px;
+  cursor: pointer;
+}
+.chip-remove:hover {
+  color: var(--yellow);
+  text-shadow: 0 0 6px var(--yellow);
+}
+html.touch .play-screen:not(.two-humans) .issues {
+  left: calc(var(--touch-col) + env(safe-area-inset-left) + 12px);
 }

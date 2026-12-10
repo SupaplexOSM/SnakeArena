@@ -123,6 +123,8 @@ class StateTests(unittest.TestCase):
         )
         self.assertEqual(st.danger_cells(), {(3, 1), (4, 2), (4, 0)})
         self.assertEqual(st.projectile_path(st.projectiles[0], ticks=1), [(3, 0), (2, 0)])
+        # Heavy: Bahn plus Nachbarfelder (Annäherungszünder, tödliche 3×3-Explosion)
+        self.assertEqual(st.blast_zone(st.projectiles[0], ticks=1), {(1, 0), (2, 0), (3, 0), (4, 0), (1, 1), (2, 1), (3, 1), (4, 1)})
 
     def test_nitro(self):
         st = make_state(["......", "......", "......"], [(0, 1, sa.RIGHT, None), (5, 2, sa.LEFT, None)])
@@ -179,8 +181,14 @@ class RunnerTests(unittest.TestCase):
         runner.load_bot(10, source, "slow")
         st = make_state(["....."], [(0, 0, sa.RIGHT, None)])
         out = runner.tick(st.raw, [10], time_limit_ms=30)
-        self.assertIn("Zeitlimit", out["10"]["error"])
+        # Zeitüberschreitung: Ersatz geradeaus, als Timeout markiert – kein Fehler
+        self.assertTrue(out["10"]["timeout"])
+        self.assertEqual(out["10"]["turn"], 0)
+        self.assertNotIn("error", out["10"])
         self.assertLess(out["10"]["ms"], 500)
+        report = runner.end(10, {})
+        self.assertEqual(report["timeouts"], 1)
+        self.assertEqual(report["errors"], 0)
         runner.unload(10)
 
 

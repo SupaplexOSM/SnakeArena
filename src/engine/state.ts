@@ -34,6 +34,10 @@ export interface SnakeStats {
   nitroTicks: number;
   /** Wie oft Nitro eingeschaltet wurde. */
   nitroUses: number;
+  /** Ticks, in denen die KI nicht rechtzeitig geantwortet hat (Ersatz: geradeaus). */
+  timeouts: number;
+  /** Ticks, in denen die KI einen Fehler geworfen hat (Ersatz: geradeaus). */
+  errorTicks: number;
 }
 
 /** Aktive Effekte: verbleibende Ticks. */
@@ -59,6 +63,11 @@ export interface SnakeState {
   deathTick: number | null;
   deathCause: DeathCause | null;
   killerId: number | null;
+  /**
+   * Im Tick des Ausscheidens fuhr die KI ohne eigenen Steuerbefehl geradeaus – wegen
+   * Zeitüberschreitung oder Fehler (siehe `Action.fallback`).
+   */
+  fallbackDeath?: 'timeout' | 'error';
   /** Anzahl gelegter Segmente (inkl. Kopf). */
   length: number;
   /** Verbleibende Ticks bis zum nächsten möglichen Schuss. */
@@ -275,6 +284,8 @@ export function addSnake(state: GameState, player: PlayerInit, spawn: Spawn): Sn
       heavyKills: 0,
       nitroTicks: 0,
       nitroUses: 0,
+      timeouts: 0,
+      errorTicks: 0,
     },
   };
   const i = cellIndex(state.grid, spawn.x, spawn.y);

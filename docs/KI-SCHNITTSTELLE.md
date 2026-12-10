@@ -48,8 +48,9 @@ Statt einer Klasse reicht auch eine Funktion `def on_tick(state): ...` auf obers
 
 ### Regeln für faire KIs
 
-- **Zeitbudget:** Ein Zug sollte deutlich unter 20 ms brauchen (im Browser ist Python etwa 4-mal langsamer als lokal). In Turnieren gilt ein hartes Limit; wer es überschreitet, fährt in diesem Tick geradeaus.
+- **Zeitbudget:** Ein Zug sollte deutlich unter 20 ms brauchen (im Browser ist Python etwa 4-mal langsamer als lokal). In Turnieren gilt ein hartes Limit; im Browser wartet das Spiel höchstens 1 s. Wer zu spät antwortet, fährt in diesem Tick geradeaus (**Timeout**).
 - **Fehler:** Eine Exception in `on_tick` bedeutet „geradeaus, nicht schießen“. Die Fehlermeldung samt Zeilennummer erscheint im Spiel.
+- **Statistik:** Timeouts und Fehler werden pro Spiel gezählt und im Vergleich zu den anderen KIs angezeigt. Scheidet eine KI in einem Tick aus, in dem sie wegen Timeout oder Fehler geradeaus fuhr, erscheint das zusätzlich unter „Spielende durch“ als „davon nach Timeout“ bzw. „davon nach Fehler“ – die eigentliche Todesursache (z. B. Wand) bleibt erhalten.
 - **Zufall:** `self.random` benutzen (nicht das Modul `random`). Er wird pro Spiel reproduzierbar initialisiert.
 - Nur die Python-Standardbibliothek ist verfügbar. Es gibt keinen Netzwerk- und keinen Dateizugriff.
 
@@ -87,6 +88,7 @@ Statt einer Klasse reicht auch eine Funktion `def on_tick(state): ...` auf obers
 | `closing_soon(x, y, within_ticks=3)` | Schließt Sudden Death das Feld gleich? |
 | `danger_cells(nitro=True)` | Felder, die Gegnerköpfe im nächsten Tick erreichen können – standardmäßig inklusive der Zweitfelder per Nitro |
 | `projectile_path(p, ticks=1)` | Felder, die ein Projektil in den nächsten Ticks überfliegt |
+| `blast_zone(p, ticks=1)` | Felder, auf denen ein Heavy-Projektil in den nächsten Ticks Köpfe tötet (Bahn plus Nachbarfelder); für normale Projektile leer |
 | `flood_fill(start, limit=None, passable=None)` | Größe des erreichbaren Raums |
 | `distance_map(starts, passable=None, max_dist=None)` | Breitensuche → `DistanceMap` (`dm[(x, y)]`, `-1` = unerreichbar) |
 | `territory(origins=None, max_dist=None)` | Voronoi: `{snake_id: Felder, die diese Schlange zuerst erreicht}` |
@@ -147,9 +149,10 @@ Reihenfolge innerhalb eines Ticks:
 
 1. Alle Drehungen werden angewendet, Nitro wird ein- bzw. ausgeschaltet.
 2. Schüsse starten am aktuellen Kopf in die **neue** Fahrtrichtung.
-3. Projektile fliegen 2 Felder. Ein Schuss auf ein Segment direkt vor dem Kopf zerstört es also, bevor man hineinfährt.
+3. Projektile fliegen 2 Felder. Ein Schuss auf ein Segment direkt vor dem Kopf zerstört es also, bevor man hineinfährt. Heavy-Projektile zünden dabei, sobald sie neben einem ungeschützten Gegnerkopf sind (siehe unten).
 4. Alle Schlangen bewegen sich gleichzeitig.
    - Wand oder Spur → Game Over (bei durchlässigen Rändern ist der Rand keine Wand).
+   - Fährt ein Kopf in ein Feld, das ein Heavy-Projektil in diesem Tick durchflogen hat (gekreuzte Bahnen, z. B. per Nitro), zählt das als Treffer.
    - Wollen zwei Köpfe auf dasselbe Feld oder tauschen sie die Plätze → beide Game Over. Mit Schild fährt man hindurch.
 5. Schlangen mit Nitro machen einen zweiten Schritt in dieselbe Richtung (wieder mit allen Kollisionsregeln; die anderen stehen dabei still).
 6. Extras werden eingesammelt (auch auf dem Zwischenfeld), Effekte laufen ab, Nitro wird verbraucht bzw. lädt nach.
@@ -158,7 +161,7 @@ Reihenfolge innerhalb eines Ticks:
 Weitere Regeln:
 
 - **Normales Projektil:** zerstört ein Segment. An der Arena-Wand prallt es wirkungslos ab. Bei durchlässigen Rändern fliegt es über den Rand, höchstens eine Feldbreite weit. Ein Kopftreffer schadet nicht, die Kopfzelle wird aber beim Weiterfahren nicht zur Wand.
-- **Heavy Shot:** zerstört das getroffene Segment und die Segmente auf den 8 Nachbarfeldern (Köpfe ausgenommen). Ein direkter Kopftreffer ist tödlich, außer das Ziel hat einen Schild.
+- **Heavy Shot:** explodiert beim Einschlag in ein Segment, bei einem Kopftreffer und – als Annäherungszünder – sobald es neben einem ungeschützten Gegnerkopf ist. Die Explosion zerstört das getroffene Segment und die Segmente auf den 8 Nachbarfeldern und ist für alle Gegnerköpfe im 3×3-Bereich tödlich. Gekreuzte Bahnen zählen als Treffer (siehe oben). Schutz bietet nur ein Schild; der Schütze selbst bleibt verschont. `state.blast_zone(p, ticks)` liefert die gefährdeten Felder.
 - **Triple Shot:** jeder Schuss wird eine Salve aus 3 Projektilen in aufeinanderfolgenden Ticks.
 - **Schild:** Man fährt durch Segmente und zerstört sie dabei. Die Arena-Wand bleibt tödlich.
 - **Nitro:** Jede Schlange startet mit vollem Speicher (`timing["nitroMax"]` Ticks; Standard 2,5 s, im Spiel einstellbar über `config["nitro"]`; ist Nitro abgeschaltet, ist `nitroMax` 0). Mit Nitro fährt sie 2 Felder pro Tick und verbraucht 1 Tick Ladung pro Tick. Ohne Nitro lädt der Speicher kontinuierlich nach, von leer auf voll in `timing["nitroRecharge"]` Ticks (12 s). Ist er leer, schaltet sich Nitro ab. Gegner-Nitro siehst du über `snake.nitro` und `snake.nitro_active`.

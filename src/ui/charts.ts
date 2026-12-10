@@ -85,31 +85,32 @@ export interface BarDatum {
   tip?: string;
 }
 
-/** Waagerechte Balken mit Beschriftung, z. B. Todesursachen. */
-export function barList(data: BarDatum[], title: string): HTMLElement {
-  const max = Math.max(1e-9, ...data.map((d) => d.value));
+/**
+ * Waagerechte Balken mit Beschriftung, z. B. Todesursachen. `extra` erscheint optisch abgetrennt
+ * darunter (gleicher Maßstab), z. B. eine Zusatzzählung quer zu den Kategorien.
+ */
+export function barList(data: BarDatum[], title: string, extra: BarDatum[] = []): HTMLElement {
+  const max = Math.max(1e-9, ...data.map((d) => d.value), ...extra.map((d) => d.value));
+  const row = (d: BarDatum) => {
+    const el = h(
+      'div',
+      { class: 'bar-row' },
+      h('span', { class: 'bar-label' }, d.label),
+      h('span', { class: 'bar-track' }, h('i', { class: 'bar-fill', style: { width: `${(d.value / max) * 100}%` } })),
+      h('span', { class: 'bar-value' }, d.display),
+    );
+    if (d.tip) {
+      el.addEventListener('mousemove', (e) => showTip(e, d.tip!));
+      el.addEventListener('mouseleave', hideTip);
+    }
+    return el;
+  };
   return h(
     'figure',
     { class: 'chart-wrap' },
     h('figcaption', {}, title),
-    h(
-      'div',
-      { class: 'bar-list' },
-      ...data.map((d) => {
-        const row = h(
-          'div',
-          { class: 'bar-row' },
-          h('span', { class: 'bar-label' }, d.label),
-          h('span', { class: 'bar-track' }, h('i', { class: 'bar-fill', style: { width: `${(d.value / max) * 100}%` } })),
-          h('span', { class: 'bar-value' }, d.display),
-        );
-        if (d.tip) {
-          row.addEventListener('mousemove', (e) => showTip(e, d.tip!));
-          row.addEventListener('mouseleave', hideTip);
-        }
-        return row;
-      }),
-    ),
+    h('div', { class: 'bar-list' }, ...data.map(row)),
+    extra.length ? h('div', { class: 'bar-list bar-list-extra' }, ...extra.map(row)) : null,
   );
 }
 
@@ -194,6 +195,8 @@ export interface DivergingDatum {
   display: string;
   /** Anzeige des Vergleichswerts für den Tooltip. */
   meanDisplay: string;
+  /** Weniger ist besser (z. B. Timeouts): Farben von „mehr“/„weniger“ tauschen. */
+  lowerIsBetter?: boolean;
 }
 
 /**
@@ -216,8 +219,10 @@ export function divergingBarList(data: DivergingDatum[], title: string, note?: s
         const clamped = Math.max(-1, Math.min(1, rel));
         const pctText = d.mean > 0 ? `${rel >= 0 ? '+' : '-'}${Math.round(Math.abs(rel) * 100)} %` : d.value > 0 ? 'neu' : '±0 %';
         const width = `${Math.abs(clamped) * 50}%`;
+        // Farbe: „more“ = gut (grün), „less“ = schlecht (rot) – bei lowerIsBetter umgekehrt
+        const tone = (above: boolean) => (above !== (d.lowerIsBetter === true) ? 'more' : 'less');
         const fill = h('i', {
-          class: `div-fill ${clamped >= 0 ? 'more' : 'less'}`,
+          class: `div-fill ${tone(clamped >= 0)}`,
           style: clamped >= 0 ? { left: '50%', width } : { right: '50%', width },
         });
         const row = h(
@@ -225,7 +230,7 @@ export function divergingBarList(data: DivergingDatum[], title: string, note?: s
           { class: 'bar-row diverging' },
           h('span', { class: 'bar-label' }, d.label),
           h('span', { class: 'div-track' }, h('i', { class: 'div-mid' }), fill),
-          h('span', { class: `bar-value ${Math.abs(rel) < 0.005 ? '' : rel > 0 ? 'more' : 'less'}` }, pctText),
+          h('span', { class: `bar-value ${Math.abs(rel) < 0.005 ? '' : tone(rel > 0)}` }, pctText),
         );
         const tip = `${d.label}: ${d.display} pro Spiel · Ø aller KIs ${d.meanDisplay} (${pctText})`;
         row.addEventListener('mousemove', (e) => showTip(e, tip));

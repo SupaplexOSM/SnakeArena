@@ -24,6 +24,29 @@ export interface RenderOptions {
   time: number;
   /** Deckkraft des Spielfelds (z. B. gedimmt im Attract-Mode). */
   alpha?: number;
+  /**
+   * Fokus-Effekt auf eine Schlange zu Spielbeginn (siehe `FOCUS_MS`). `showName`: Namen unter dem
+   * Kopf einblenden (sinnvoll, wenn die Namensschilder aus sind).
+   */
+  focus?: { id: number; elapsed: number; showName: boolean };
+  /**
+   * Richtungspfeile vor allen Köpfen während des Countdowns (gleiche Zeitachse wie `focus`);
+   * die Schlangen in `own` deutlich, alle anderen transparenter.
+   */
+  startArrows?: { own: number[]; elapsed: number };
+}
+
+/** Dauer des Fokus-Effekts zu Spielbeginn (ms): genau der Countdown – bei „GO!“ ist alles weg. */
+export const FOCUS_MS = 3000;
+const FOCUS_FADE_MS = 500; // Ausblenden am Ende des Countdowns
+const FOCUS_SPAWN_MS = 380; // mittlerer Abstand zwischen zwei Blasen (mit Zufallsanteil)
+const FOCUS_BUBBLE_MS = 1300; // mittlere Flugzeit einer Blase bis zum Kopf
+const FOCUS_ALPHA = 0.38; // höchste Deckkraft einer Blase
+
+/** Feste Pseudo-Zufallszahl in [0, 1) für Blase `i` und Merkmal `k` (jedes Mal gleich). */
+function bubbleRand(i: number, k: number): number {
+  const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
+  return x - Math.floor(x);
 }
 
 /** Zeitkonstante, mit der der Namensabstand Effekt-Ringen folgt (ms). */
@@ -169,6 +192,129 @@ export class Renderer {
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     }
+    if (opts.startArrows) this.drawStartArrows(state, opts.startArrows, ox, oy, s);
+    if (opts.focus) this.drawFocus(state, opts.focus, ox, oy, s, W, H);
+  }
+
+  /**
+   * Fokus auf die eigene Schlange: halbtransparente Blasen-Kreise erscheinen groß und ziehen sich
+   * in unregelmäßigem Takt auf den Kopf zusammen; darunter steht – ohne Namensschilder – der
+   * Spielername und blendet langsam aus. Alles endet mit dem Countdown. Zeichnet direkt aufs
+   * sichtbare Canvas, in Gerätepixeln.
+   */
+  private drawFocus(
+    state: GameState,
+    focus: { id: number; elapsed: number; showName: boolean },
+    ox: number,
+    oy: number,
+    s: number,
+    W: number,
+    H: number,
+  ): void {
+    const snake = state.snakes[focus.id];
+    if (!snake || focus.elapsed < 0 || focus.elapsed >= FOCUS_MS) return;
+    const ctx = this.ctx;
+    const e = focus.elapsed;
+    const dpr = this.dpr;
+    const cx = ox + (snake.x + 0.5) * s;
+    const cy = oy + (snake.y + 0.5) * s;
+    const fade = Math.min(1, (FOCUS_MS - e) / FOCUS_FADE_MS);
+    const baseR = Math.max(60 * dpr, Math.min(W, H) * 0.4);
+    const minR = Math.max(1.2 * s, 12 * dpr);
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    // Blasen mit leicht zufälligem Startzeitpunkt, Größe, Tempo, Dicke und Deckkraft. Neue Blasen
+    // nur so lange, dass auch die letzte den Kopf vor Spielstart erreicht.
+    for (let i = 0; ; i++) {
+      const born = i * FOCUS_SPAWN_MS + (bubbleRand(i, 1) - 0.5) * FOCUS_SPAWN_MS * 0.9;
+      const life = FOCUS_BUBBLE_MS * (0.8 + 0.4 * bubbleRand(i, 2));
+      if (born + life > FOCUS_MS) break;
+      const t = (e - Math.max(0, born)) / life;
+      if (t < 0 || t >= 1) continue;
+      const maxR = baseR * (0.7 + 0.45 * bubbleRand(i, 3));
+      const rad = maxR - (maxR - minR) * t * t;
+      const a = FOCUS_ALPHA * (0.55 + 0.45 * bubbleRand(i, 4)) * Math.min(1, t / 0.2) * Math.min(1, (1 - t) / 0.3) * fade;
+      const width = (1.5 + 3 * bubbleRand(i, 5)) * (1.2 - 0.5 * t) * dpr;
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = snake.color;
+      ctx.lineWidth = width;
+      ctx.shadowColor = snake.color;
+      ctx.shadowBlur = 6 * dpr;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+      // Glanzlicht wie bei einer Seifenblase (Lage variiert)
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = a * 0.6;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1, width * 0.35);
+      const shine = Math.PI * (0.95 + 0.3 * bubbleRand(i, 6));
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(1, rad - width * 0.25), shine, shine + Math.PI * 0.35);
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+
+    // Spielername unter dem Kopf (nur ohne Namensschilder): kurz voll, dann langsam ausblenden
+    if (focus.showName) {
+      const size = Math.round(10 * dpr);
+      ctx.font = `${size}px "Press Start 2P", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.globalAlpha = Math.min(1, (FOCUS_MS - e) / (FOCUS_MS - 600));
+      ctx.fillStyle = '#ffe600';
+      ctx.shadowColor = OUTSIDE_BG;
+      ctx.shadowBlur = 4 * dpr;
+      ctx.fillText(snake.name, cx, cy + Math.max(s, 10 * dpr) + 6 * dpr);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Kleine Pfeile im Feld vor jedem Kopf, solange der Countdown läuft: zeigen, wohin die Schlangen
+   * beim Start fahren. Eigene Schlangen (`own`) deutlich, alle anderen stärker transparent.
+   * Bei „GO!“ ausgeblendet.
+   */
+  private drawStartArrows(state: GameState, arrows: { own: number[]; elapsed: number }, ox: number, oy: number, s: number): void {
+    const e = arrows.elapsed;
+    if (e < 0 || e >= FOCUS_MS) return;
+    const ctx = this.ctx;
+    const dpr = this.dpr;
+    const alpha = Math.min(1, e / 250) * Math.min(1, (FOCUS_MS - e) / FOCUS_FADE_MS);
+    // Pfeil passt ins Nachbarfeld; bei sehr kleinen Feldern mindestens ein paar Pixel groß
+    const len = Math.max(0.7 * s, 5 * dpr);
+    const half = len * 0.45;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (const snake of state.snakes) {
+      if (!snake.alive) continue;
+      const own = arrows.own.includes(snake.id);
+      const dx = DX[snake.dir]!;
+      const dy = DY[snake.dir]!;
+      // Mitte des Felds vor dem Kopf
+      const mx = ox + (snake.x + dx + 0.5) * s;
+      const my = oy + (snake.y + dy + 0.5) * s;
+      const tipX = mx + (dx * len) / 2;
+      const tipY = my + (dy * len) / 2;
+      const baseX = mx - (dx * len) / 2;
+      const baseY = my - (dy * len) / 2;
+      ctx.globalAlpha = alpha * (own ? 1 : 0.4);
+      ctx.fillStyle = snake.color;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(baseX - dy * half, baseY + dx * half);
+      ctx.lineTo(baseX + dy * half, baseY - dx * half);
+      ctx.closePath();
+      ctx.fill();
+      if (own) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(1, dpr);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   /** Zeichnet den Spielinhalt mit dem Ursprung (ox, oy) – bei durchlässigen Rändern mehrfach. */

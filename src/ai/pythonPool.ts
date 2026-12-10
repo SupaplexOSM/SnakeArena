@@ -103,8 +103,15 @@ export class PythonPool {
     return w.request<LoadResult>({ type: 'start', handle, me, info: infoJson });
   }
 
-  /** Aktionen für alle `handles`. Fehlende Antworten (Fehler, hängender Worker) fehlen im Ergebnis. */
-  async tick(stateJson: string, handles: number[]): Promise<Record<string, RawActionResult>> {
+  /**
+   * Aktionen für alle `handles`. Fehlende Antworten (Fehler, hängender Worker) fehlen im Ergebnis.
+   * `onPart` erhält die Antworten jedes Workers, sobald sie da sind (vor dem Gesamtergebnis).
+   */
+  async tick(
+    stateJson: string,
+    handles: number[],
+    onPart?: (part: Record<string, RawActionResult>) => void,
+  ): Promise<Record<string, RawActionResult>> {
     const groups = new Map<WorkerClient, number[]>();
     for (const h of handles) {
       const w = this.byHandle.get(h);
@@ -115,12 +122,15 @@ export class PythonPool {
     }
     const parts = await Promise.all(
       [...groups].map(async ([w, hs]) => {
+        let part: Record<string, RawActionResult>;
         try {
-          return await w.request<Record<string, RawActionResult>>({ type: 'tick', state: stateJson, handles: hs }, this.hangTimeoutMs);
+          part = await w.request<Record<string, RawActionResult>>({ type: 'tick', state: stateJson, handles: hs }, this.hangTimeoutMs);
         } catch (err) {
           w.fail(err instanceof Error ? err : new Error(String(err)));
-          return Object.fromEntries(hs.map((h) => [String(h), { turn: 0, shoot: false, ms: 0, error: 'KI reagiert nicht (Worker beendet)' }]));
+          part = Object.fromEntries(hs.map((h) => [String(h), { turn: 0, shoot: false, ms: 0, error: 'KI reagiert nicht (Worker beendet)' }]));
         }
+        onPart?.(part);
+        return part;
       }),
     );
     return Object.assign({}, ...parts);

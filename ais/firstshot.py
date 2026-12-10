@@ -7,12 +7,13 @@ Strategie in Kürze:
    erreichbar ist (Flood-Fill) und wie viel davon FirstShot vor den Gegnern erreicht
    (Voronoi-Territorium). Mehr eigenes Gebiet = besser.
 2. **Gefahren meiden:** Felder, auf die ein Gegnerkopf im nächsten Tick fahren kann, die Flugbahn
-   von Heavy-Projektilen und Felder, die Sudden Death gleich schließt, werden stark bestraft.
+   von Heavy-Projektilen samt Nachbarfeldern (Zünder und Explosion sind dort tödlich) und Felder,
+   die Sudden Death gleich schließt, werden stark bestraft.
 3. **Wie ein Cursor durch Wände:** Liegt direkt voraus ein normales Segment und dahinter deutlich
    mehr Platz als auf allen anderen Wegen, wird die Wand weggeschossen und durchgefahren
    (mit Triple Shot auch mehrere Wände hintereinander).
-4. **Heavy Shot als Waffe:** Steht ein ungeschützter Gegnerkopf in der Schusslinie und kann nicht
-   rechtzeitig ausweichen, wird gefeuert.
+4. **Heavy Shot als Waffe:** Ist ein ungeschützter Gegnerkopf in der Schusslinie oder direkt daneben
+   (das Projektil zündet neben Köpfen, die Explosion ist tödlich), wird gefeuert.
 5. **Extras:** Erreichbare Extras, die FirstShot vor allen anderen erreicht, ziehen an.
 6. **Nitro:** Jede Richtung wird auch mit Nitro (zwei Felder weit) bewertet. Weil Nitro knapp
    ist, lohnt es sich nur bei deutlichem Vorteil – etwa um einem Gegner zuvorzukommen und ihm
@@ -194,7 +195,8 @@ class FirstShot(Bot):
             for proj in state.projectiles:
                 if not proj.heavy or proj.owner == me.id:
                     continue
-                for p in state.projectile_path(proj, ticks=2):
+                # Bahn plus Nachbarfelder: Zünder und Explosion sind dort tödlich
+                for p in state.blast_zone(proj, ticks=2):
                     threats[p] = threats.get(p, 0) + 1200
         return threats
 
@@ -249,22 +251,35 @@ class FirstShot(Bot):
         return None
 
     def _heavy_attack(self, state, direction):
+        """
+        Heavy Shot lohnt sich, wenn das Projektil in Richtung ``direction`` einen ungeschützten
+        Gegnerkopf trifft oder neben ihm explodiert: Es zündet neben Köpfen (Annäherungszünder),
+        und die 3×3-Explosion ist tödlich – auch beim Einschlag in eine Spur.
+        """
         me = state.me
         if me.effects.heavy <= 0 or not me.can_shoot:
             return False
+
+        def enemy_near(p, radius):
+            for dy in range(-radius, radius + 1):
+                for dx in range(-radius, radius + 1):
+                    t = state.snake_at(p[0] + dx, p[1] + dy)
+                    if t is not None and not t.is_me and t.effects.shield <= 1:
+                        return t
+            return None
+
         pos = me.head
         for k in range(1, min(16, max(state.width, state.height))):
             pos = state.step(pos, direction)
             if not state.in_bounds(*pos):
                 return False
-            target = state.snake_at(*pos)
-            if target is not None and not target.is_me:
-                if target.effects.shield > 0:
-                    return False
-                if k <= self.speed:
-                    return True  # Treffer noch in diesem Tick
-                # Gegner auf derselben Linie (auf mich zu oder von mir weg) entkommt kaum.
-                return target.dir in (direction, (direction + 2) % 4) and k <= 10
+            # Diesen Tick erreicht das Projektil das Feld, bevor sich jemand bewegt: Treffer sicher
+            if k <= self.speed and enemy_near(pos, 1) is not None:
+                return True
             if state.cell_code(*pos) != 0:
-                return False
+                return False  # Einschlag in eine Spur ohne Gegner in der Nähe
+            # Weiter weg: Gegner nahe der Bahn, der kaum noch ausweichen kann
+            target = enemy_near(pos, 1)
+            if target is not None and k <= 10:
+                return True
         return False

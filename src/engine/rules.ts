@@ -94,8 +94,11 @@ function emptyEvents(tick: number): TickEvents {
  * 1. Drehungen anwenden
  * 2. Schüsse abgeben (inkl. laufender Triple-Salven)
  * 3. Projektile fliegen (2 Felder) und treffen Wände/Köpfe – vor der Bewegung, damit ein Schuss
- *    auf eine Wand direkt vor dem Kopf noch rettet
- * 4. Schlangen bewegen sich gleichzeitig, Kollisionen (mit Schild-Regeln); Extras einsammeln
+ *    auf eine Wand direkt vor dem Kopf noch rettet. Heavy-Projektile zünden zusätzlich, sobald sie
+ *    neben einem ungeschützten Gegnerkopf sind; ihre Explosion (3×3) ist für Gegnerköpfe tödlich.
+ * 4. Schlangen bewegen sich gleichzeitig, Kollisionen (mit Schild-Regeln); Extras einsammeln.
+ *    Fährt ein Kopf dabei in ein Feld, das ein Heavy-Projektil in diesem Tick durchflogen hat
+ *    (gekreuzte Bahnen), zählt das als Treffer.
  * 4b. Schlangen mit Nitro machen einen zweiten Schritt (wieder mit Kollisionen und Extras)
  * 5. Effekte laufen ab, Nitro wird verbraucht bzw. lädt nach
  * 6. Extras verfallen bzw. erscheinen neu
@@ -110,9 +113,20 @@ export function step(state: GameState, actions: ReadonlyArray<Action | undefined
   state.tick++;
   const ev = emptyEvents(state.tick);
   const pendingKills: DeathEvent[] = [];
+  // KIs, die in diesem Tick ohne eigenen Steuerbefehl geradeaus fahren (nur Statistik)
+  const fallbacks = new Map<number, 'timeout' | 'error'>();
+  for (const s of state.snakes) {
+    const fb = s.alive ? actions[s.id]?.fallback : undefined;
+    if (!fb) continue;
+    fallbacks.set(s.id, fb);
+    if (fb === 'timeout') s.stats.timeouts++;
+    else s.stats.errorTicks++;
+  }
 
   const kill = (s: SnakeState, cause: DeathCause, killerId: number | null) => {
     if (!s.alive) return;
+    const fb = fallbacks.get(s.id);
+    if (fb) s.fallbackDeath = fb;
     s.alive = false;
     s.nitroActive = false;
     s.deathTick = state.tick;
@@ -153,17 +167,19 @@ export function step(state: GameState, actions: ReadonlyArray<Action | undefined
   }
 
   // 3. Projektile
-  moveProjectiles(state, ev, kill);
+  const heavyTrail = moveProjectiles(state, ev, kill);
 
   // 4. Bewegung
   const boosting = state.snakes.filter((s) => s.alive && s.nitroActive);
   moveSnakes(state, ev, kill, state.snakes.filter((s) => s.alive));
+  heavyCrossings(state, heavyTrail, ev, kill);
   collectExtras(state, ev);
   // 4b. Nitro: zusätzliche Schritte in derselben Richtung
   for (let extra = 1; extra < RULES.nitroSpeed; extra++) {
     const movers = boosting.filter((s) => s.alive);
     if (movers.length === 0) break;
     moveSnakes(state, ev, kill, movers);
+    heavyCrossings(state, heavyTrail, ev, kill);
     collectExtras(state, ev);
   }
 
@@ -252,15 +268,43 @@ function headMap(state: GameState): Map<number, number> {
   return m;
 }
 
-function moveProjectiles(state: GameState, ev: TickEvents, kill: KillFn): void {
+/** Ungeschützter, lebender Gegnerkopf (aus Sicht von `shooter`)? */
+function vulnerableEnemy(s: SnakeState | undefined, shooter: number): s is SnakeState {
+  return !!s && s.alive && s.id !== shooter && s.effects.shield === 0;
+}
+
+/** Steht ein ungeschützter Gegnerkopf auf einem der 8 Nachbarfelder? (Annäherungszünder) */
+function enemyHeadNearby(state: GameState, x: number, y: number, shooter: number, heads: Map<number, number>): boolean {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const pos = offsetPos(state.grid, x, y, dx, dy);
+      if (!pos) continue;
+      const id = heads.get(cellIndex(state.grid, pos[0], pos[1]));
+      if (id !== undefined && vulnerableEnemy(state.snakes[id], shooter)) return true;
+    }
+  }
+  return false;
+}
+
+/** Felder, die noch fliegende Heavy-Projektile in diesem Tick durchquert haben → Projektil. */
+type HeavyTrail = Map<number, Projectile>;
+
+/**
+ * Projektile fliegen. Gibt die Felder zurück, die noch fliegende Heavy-Projektile in diesem Tick
+ * durchquert haben (für gekreuzte Bahnen, siehe `heavyCrossings`).
+ */
+function moveProjectiles(state: GameState, ev: TickEvents, kill: KillFn): HeavyTrail {
   const { grid } = state;
   const heads = headMap(state);
   const survivors: Projectile[] = [];
+  const trail: HeavyTrail = new Map();
   // Bei durchlässigen Rändern fliegen Projektile höchstens einmal über das ganze Feld.
   const maxRange = Math.max(grid.width, grid.height);
 
   for (const p of state.projectiles) {
     let alive = true;
+    const passed: number[] = [];
     for (let sub = 0; sub < state.timing.projectileSpeed && alive; sub++) {
       const next = stepPos(grid, p.x, p.y, p.dir);
       if (!next || p.traveled >= maxRange) {
@@ -280,18 +324,55 @@ function moveProjectiles(state: GameState, ev: TickEvents, kill: KillFn): void {
         break;
       }
       const kind = grid.kind[i];
-      if (kind === CELL_EMPTY) continue;
-      alive = false;
       if (kind === CELL_WALL) {
         ev.absorbed.push({ x: nx, y: ny, owner: grid.owner[i]! });
-      } else {
-        destroyCell(state, i, p.owner, ev);
-        if (p.heavy) blast(state, nx, ny, p.owner, heads, ev);
+        alive = false;
+        break;
       }
+      if (kind === CELL_EMPTY) {
+        // Annäherungszünder: Heavy-Projektil explodiert neben einem ungeschützten Gegnerkopf
+        if (p.heavy && enemyHeadNearby(state, nx, ny, p.owner, heads)) {
+          blast(state, nx, ny, p.owner, heads, ev, kill);
+          alive = false;
+          break;
+        }
+        passed.push(i);
+        continue;
+      }
+      // Spurstück: wird zerstört, Heavy explodiert zusätzlich
+      alive = false;
+      destroyCell(state, i, p.owner, ev);
+      if (p.heavy) blast(state, nx, ny, p.owner, heads, ev, kill);
     }
-    if (alive) survivors.push(p);
+    if (alive) {
+      survivors.push(p);
+      if (p.heavy) for (const i of passed) trail.set(i, p);
+    }
   }
   state.projectiles = survivors;
+  return trail;
+}
+
+/**
+ * Gekreuzte Bahnen: Ist ein Kopf nach der Bewegung auf einem Feld, das ein noch fliegendes
+ * Heavy-Projektil in diesem Tick durchquert hat, gilt das als Treffer (Explosion dort).
+ */
+function heavyCrossings(state: GameState, trail: HeavyTrail, ev: TickEvents, kill: KillFn): void {
+  if (trail.size === 0) return;
+  for (const s of state.snakes) {
+    if (!s.alive) continue;
+    const i = cellIndex(state.grid, s.x, s.y);
+    const p = trail.get(i);
+    if (!p || p.owner === s.id || !state.projectiles.includes(p)) continue;
+    // Das Projektil ist verbraucht – auch an einem Schild prallt es ab
+    state.projectiles = state.projectiles.filter((q) => q !== p);
+    for (const [cell, q] of trail) if (q === p) trail.delete(cell);
+    if (s.effects.shield > 0) {
+      ev.absorbed.push({ x: s.x, y: s.y, owner: s.id });
+      continue;
+    }
+    blast(state, s.x, s.y, p.owner, headMap(state), ev, kill);
+  }
 }
 
 function hitHead(
@@ -303,8 +384,7 @@ function hitHead(
   kill: KillFn,
 ): void {
   if (p.heavy && victim.effects.shield === 0) {
-    kill(victim, 'heavy', p.owner);
-    blast(state, p.x, p.y, p.owner, heads, ev);
+    blast(state, p.x, p.y, p.owner, heads, ev, kill);
     return;
   }
   // Normales Projektil (oder Schild): wirkungslos, aber die aktuelle Kopfzelle wird keine Wand.
@@ -312,7 +392,11 @@ function hitHead(
   ev.absorbed.push({ x: p.x, y: p.y, owner: victim.id });
 }
 
-/** Heavy-Explosion: zerstört Segmente auf den 8 Nachbarfeldern (keine Köpfe, keine Arena-Wand). */
+/**
+ * Heavy-Explosion um (cx, cy): Ungeschützte Gegnerköpfe im 3×3-Bereich (auch in der Mitte) sterben,
+ * Spurstücke auf den 8 Nachbarfeldern werden zerstört (nicht unter überlebenden Köpfen, nie die
+ * Arena-Wand). Der Schütze selbst bleibt verschont.
+ */
 function blast(
   state: GameState,
   cx: number,
@@ -320,9 +404,21 @@ function blast(
   shooter: number,
   heads: Map<number, number>,
   ev: TickEvents,
+  kill: KillFn,
 ): void {
   const { grid } = state;
   ev.explosions.push({ x: cx, y: cy, owner: shooter });
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const pos = offsetPos(grid, cx, cy, dx, dy);
+      if (!pos) continue;
+      const head = heads.get(cellIndex(grid, pos[0], pos[1]));
+      if (head !== undefined) {
+        const victim = state.snakes[head];
+        if (vulnerableEnemy(victim, shooter)) kill(victim, 'heavy', shooter);
+      }
+    }
+  }
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       if (dx === 0 && dy === 0) continue;

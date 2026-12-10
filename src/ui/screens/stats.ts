@@ -46,7 +46,7 @@ const EXTRA_NAMES: Record<string, string> = { triple: 'Triple', shield: 'Schild'
 
 /** Anzeigename: aus der KI-Datei bzw. dem Profil, sonst der gespeicherte Name. */
 const aiName = (id: string, fallback: string) =>
-  findAi(id)?.name ?? profileNameOf(id) ?? (id === 'human' ? 'Gast' : fallback.replace(/\s+\d+$/, '') || fallback);
+  (findAi(id)?.name ?? profileNameOf(id) ?? (id === 'human' ? 'Gast' : fallback.replace(/\s+\d+$/, '') || fallback)).toUpperCase();
 
 const WHO: [RankingFilter, string][] = [
   ['all', 'Alle'],
@@ -509,16 +509,34 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
           .filter((d) => d.value > 0)
           .sort((a, b) => b.value - a.value),
         'Spielende durch',
+        // Quer zu den Ursachen: Ausscheiden, während die KI ohne eigenen Befehl geradeaus fuhr (nur KIs)
+        isHumanId(s.id)
+          ? []
+          : [
+              ['Timeout', 'einer Zeitüberschreitung', s.timeoutDeaths ?? 0] as const,
+              ['Fehler', 'einem Fehler im KI-Skript', s.errorDeaths ?? 0] as const,
+            ].map(([what, why, n]) => ({
+              label: `davon nach ${what}`,
+              value: n,
+              display: pct((n / Math.max(1, s.games)) * 100),
+              tip: `${n} von ${s.games} Spielen endeten im Tick nach ${why} (KI fuhr ohne Steuerbefehl geradeaus)`,
+            })),
       );
 
       // Pro-Spiel-Kennzahlen im Vergleich zum Durchschnitt aller KIs (jede KI zählt gleich)
-      const metrics: { label: string; get: (a: AiStats) => number; digits: number }[] = [
+      const metrics: { label: string; get: (a: AiStats) => number; digits: number; lowerIsBetter?: boolean }[] = [
         { label: 'Schüsse', get: (a) => a.shots / a.games, digits: 1 },
         { label: 'Zerstörte Segmente', get: (a) => a.segmentsDestroyed / a.games, digits: 1 },
         { label: 'Kills', get: (a) => a.kills / a.games, digits: 2 },
         { label: 'Heavy-Shot-Kills', get: (a) => (a.heavyKills ?? 0) / a.games, digits: 3 },
         { label: 'Nitro-Einsätze', get: (a) => (a.nitroUses ?? 0) / a.games, digits: 2 },
         { label: 'Nitro-Zeit', get: (a) => (a.nitroTicks ?? 0) / a.games, digits: 1 },
+        ...(isHumanId(s.id)
+          ? []
+          : [
+              { label: 'Timeouts', get: (a: AiStats) => (a.timeouts ?? 0) / a.games, digits: 2, lowerIsBetter: true },
+              { label: 'Fehler', get: (a: AiStats) => a.errors / a.games, digits: 2, lowerIsBetter: true },
+            ]),
         ...EXTRA_TYPES.map((t) => ({
           label: `Extra ${EXTRA_NAMES[t] ?? t}`,
           get: (a: AiStats) => (a.extras[t] ?? 0) / a.games,
@@ -530,7 +548,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         metrics.map((mt) => {
           const value = mt.get(s);
           const mean = pool.reduce((sum, a) => sum + mt.get(a), 0) / Math.max(1, pool.length);
-          return { label: mt.label, value, mean, display: fmt(value, mt.digits), meanDisplay: fmt(mean, mt.digits) };
+          return { label: mt.label, value, mean, display: fmt(value, mt.digits), meanDisplay: fmt(mean, mt.digits), lowerIsBetter: mt.lowerIsBetter };
         }),
         'Pro Spiel im Vergleich',
       );
@@ -583,7 +601,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         : h(
         'p',
         { class: 'stats-note' },
-        `Ø Rechenzeit ${fmt(m.avgMs, 2)} ms/Zug · ${s.errors} Fehler insgesamt · ${versions} Version${versions === 1 ? '' : 'en'}` +
+        `Ø Rechenzeit ${fmt(m.avgMs, 2)} ms/Zug · ${(s.timeouts ?? 0).toLocaleString('de-DE')} Timeouts insgesamt (${fmt(m.timeoutsPerGame, 2)} pro Spiel) · ${s.errors.toLocaleString('de-DE')} Fehler insgesamt (${fmt(m.errorsPerGame, 2)} pro Spiel) · ${versions} Version${versions === 1 ? '' : 'en'}` +
           (def?.author ? ` · Autor: ${def.author}` : ''),
           );
 

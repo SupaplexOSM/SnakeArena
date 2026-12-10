@@ -1,7 +1,7 @@
 import { computeResults, type Action, type GameState } from '../engine';
 import { TrainingBot } from './builtin/trainingBot';
 import type { BotRunInfo } from '../stats/record';
-import { decodeAction, encodeGameInfo, encodeState, type RawActionResult } from './protocol';
+import { decodeAction, encodeGameInfo, encodeState, TIMEOUT_ACTION, type RawActionResult } from './protocol';
 import { getPythonPool, workerCountFor, type PythonPool } from './pythonPool';
 import { findAi, TRAINING_BOT_ID } from './registry';
 
@@ -21,7 +21,10 @@ export class AiDriver {
   private readonly handles = new Map<number, number>(); // Schlangen-ID -> Python-Handle
   private readonly builtins = new Map<number, TrainingBot>();
   private pending: Promise<void> | null = null;
+  /** Antworten für den nächsten Tick, sobald alle da sind (`ready`). */
   private results: Record<string, RawActionResult> | null = null;
+  /** Bereits eingetroffene Antworten einzelner Worker für den laufenden Tick. */
+  private partial: Record<string, RawActionResult> = {};
   private readonly reported = new Set<number>();
   requestedAt = 0;
   /** Wird aufgerufen, sobald die Antworten für den nächsten Tick vorliegen. */
@@ -80,6 +83,7 @@ export class AiDriver {
   /** Startet die Berechnung der Aktionen für den nächsten Tick. */
   request(state: GameState): void {
     this.results = null;
+    this.partial = {};
     this.requestedAt = performance.now();
     if (!this.pool || this.handles.size === 0) {
       this.pending = null;
@@ -89,7 +93,9 @@ export class AiDriver {
     }
     const alive = [...this.handles].filter(([id]) => state.snakes[id]!.alive).map(([, h]) => h);
     const json = JSON.stringify(encodeState(state));
-    const p = this.pool.tick(json, alive).then((r) => {
+    const partial: Record<string, RawActionResult> = {};
+    this.partial = partial;
+    const p = this.pool.tick(json, alive, (part) => Object.assign(partial, part)).then((r) => {
       if (this.pending === p) {
         this.results = r;
         this.onReady?.();
@@ -103,15 +109,23 @@ export class AiDriver {
     return this.results !== null;
   }
 
-  /** Aktionen aller KI-Schlangen. Fehlende Python-Antworten => geradeaus. */
+  /**
+   * Aktionen aller KI-Schlangen. Python-KIs, deren Antwort (noch) fehlt, fahren geradeaus – das
+   * zählt als Zeitüberschreitung (`timeout`). Antworten schneller Worker werden schon verwendet.
+   */
   actions(state: GameState): Map<number, Action> {
     const out = new Map<number, Action>();
     for (const [id, bot] of this.builtins) {
       if (state.snakes[id]!.alive) out.set(id, bot.act(state, id));
     }
-    const results = this.results ?? {};
+    const results = this.results ?? this.partial;
     for (const [id, handle] of this.handles) {
+      if (!state.snakes[id]!.alive) continue;
       const raw = results[String(handle)];
+      if (!raw) {
+        out.set(id, TIMEOUT_ACTION);
+        continue;
+      }
       if (raw?.error && !this.reported.has(id)) {
         this.reported.add(id);
         this.issues.push({ snakeId: id, message: `${state.snakes[id]!.name}: ${raw.error}` });
@@ -119,6 +133,7 @@ export class AiDriver {
       out.set(id, decodeAction(raw));
     }
     this.results = null;
+    this.partial = {};
     this.pending = null;
     return out;
   }

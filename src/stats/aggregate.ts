@@ -40,6 +40,12 @@ export interface AiStats {
   nitroPotential?: number;
   segmentsDestroyed: number;
   errors: number;
+  /** Ticks ohne rechtzeitige Antwort (fehlt in älteren Daten). */
+  timeouts?: number;
+  /** Spiele, die direkt nach einer Zeitüberschreitung endeten (unabhängig von der Todesursache). */
+  timeoutDeaths?: number;
+  /** Spiele, die direkt nach einem KI-Fehler endeten (unabhängig von der Todesursache). */
+  errorDeaths?: number;
   msSum: number;
   /** Spiele je KI-Version (Quelltext-Hash). */
   versions: Record<string, number>;
@@ -83,6 +89,9 @@ function emptyAi(id: string, name: string): AiStats {
     nitroPotential: 0,
     segmentsDestroyed: 0,
     errors: 0,
+    timeouts: 0,
+    timeoutDeaths: 0,
+    errorDeaths: 0,
     msSum: 0,
     versions: {},
     versus: {},
@@ -127,6 +136,9 @@ export function addGame(agg: AggregateFile, game: GameRecord): void {
     s.nitroPotential = (s.nitroPotential ?? 0) + (p.nitroPotential ?? 0);
     s.segmentsDestroyed += p.segmentsDestroyed;
     s.errors += p.errors;
+    s.timeouts = (s.timeouts ?? 0) + (p.timeouts ?? 0);
+    if (p.fallbackDeath === 'timeout') s.timeoutDeaths = (s.timeoutDeaths ?? 0) + 1;
+    if (p.fallbackDeath === 'error') s.errorDeaths = (s.errorDeaths ?? 0) + 1;
     s.msSum += p.avgMs;
     if (p.aiHash) s.versions[p.aiHash] = (s.versions[p.aiHash] ?? 0) + 1;
     const d = (s.daily[day] ??= [0, 0]);
@@ -170,6 +182,8 @@ export function summarize(s: AiStats) {
     /** Anteil des theoretisch nutzbaren Nitros, der tatsächlich genutzt wurde (0–1). */
     nitroShare: (s.nitroPotential ?? 0) > 0 ? (s.nitroTicks ?? 0) / s.nitroPotential! : 0,
     segmentsPerGame: s.segmentsDestroyed / g,
+    timeoutsPerGame: (s.timeouts ?? 0) / g,
+    errorsPerGame: s.errors / g,
     extrasPerGame: Object.values(s.extras).reduce((a, b) => a + b, 0) / g,
   };
 }

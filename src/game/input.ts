@@ -1,15 +1,37 @@
 import { DOWN, LEFT, RIGHT, UP, opposite, turnTowards, type Action, type Dir } from '../engine';
 
-const KEY_DIRS: Record<string, Dir> = {
+const ARROW_DIRS: Record<string, Dir> = {
   ArrowUp: UP,
   ArrowRight: RIGHT,
   ArrowDown: DOWN,
   ArrowLeft: LEFT,
+};
+const WASD_DIRS: Record<string, Dir> = {
   KeyW: UP,
   KeyD: RIGHT,
   KeyS: DOWN,
   KeyA: LEFT,
 };
+const KEY_DIRS: Record<string, Dir> = { ...ARROW_DIRS, ...WASD_DIRS };
+
+/** Tastenbelegung eines Spielers (`KeyboardEvent.code`). */
+export interface KeyMap {
+  dirs: Readonly<Record<string, Dir>>;
+  shoot: readonly string[];
+}
+
+/** Einzelspiel und Mehrspieler: Pfeile oder WASD, Leertaste schießt. */
+export const SOLO_KEYS: KeyMap = { dirs: KEY_DIRS, shoot: ['Space'] };
+
+/**
+ * Splitscreen: Spieler 1 lenkt mit WASD (rechte Hand) und schießt mit der linken Hand
+ * (linke Umschalttaste, Tab oder `<`), Spieler 2 lenkt mit den Pfeilen und schießt mit Ziffernblock 0,
+ * Ziffernblock-Enter oder der rechten Umschalttaste.
+ */
+export const SPLIT_KEYS: readonly [KeyMap, KeyMap] = [
+  { dirs: WASD_DIRS, shoot: ['ShiftLeft', 'Tab', 'IntlBackslash'] },
+  { dirs: ARROW_DIRS, shoot: ['Numpad0', 'NumpadEnter', 'ShiftRight'] },
+];
 
 /**
  * Wandelt absolute Richtungstasten in relative Drehungen um.
@@ -37,16 +59,19 @@ export class KeyboardInput {
   private nitroToggle = false;
   private nitroOff = false;
 
-  constructor(private readonly currentDir: () => Dir) {}
+  constructor(
+    private readonly currentDir: () => Dir,
+    private readonly keys: KeyMap = SOLO_KEYS,
+  ) {}
 
   /** Gibt `true` zurück, wenn die Taste zur Steuerung gehört. */
   handleKey(e: KeyboardEvent): boolean {
-    const dir = KEY_DIRS[e.code];
+    const dir = this.keys.dirs[e.code];
     if (dir !== undefined) {
       this.pressDir(dir, e.repeat);
       return true;
     }
-    if (e.code === 'Space') {
+    if (this.keys.shoot.includes(e.code)) {
       this.pressShoot();
       return true;
     }

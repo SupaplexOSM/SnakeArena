@@ -62,6 +62,23 @@ describe('Statistik-Aggregat', () => {
     expect(ranking(agg).map((s) => s.id)).toEqual(['b', 'a', 'c']);
   });
 
+  it('zählt Timeouts, Fehler und das Ausscheiden danach', () => {
+    const agg = emptyAggregate();
+    addGame(agg, game([player('a', 1, 100, 100, { timeouts: 3, errors: 1 }), player('b', 2, 0, 40, { timeouts: 1, fallbackDeath: 'timeout' })]));
+    addGame(agg, game([player('a', 2, 0, 30, { errors: 2, fallbackDeath: 'error' }), player('b', 1, 100, 100)]));
+    const a = agg.ais.a!;
+    const b = agg.ais.b!;
+    expect(a.timeouts).toBe(3);
+    expect(a.errors).toBe(3);
+    expect(a.timeoutDeaths).toBe(0);
+    expect(a.errorDeaths).toBe(1);
+    expect(a.deathCauses.trail).toBe(1); // Ursache bleibt erhalten
+    expect(summarize(a).timeoutsPerGame).toBe(1.5);
+    expect(summarize(a).errorsPerGame).toBe(1.5);
+    expect(b.timeouts).toBe(1);
+    expect(b.timeoutDeaths).toBe(1);
+  });
+
   it('wertet Menschen nicht und zählt gleiche KIs nicht gegeneinander', () => {
     const agg = emptyAggregate();
     addGame(agg, game([player('human', 1, 100, 100), player('a', 2, 50, 50), player('a', 3, 0, 10)]));

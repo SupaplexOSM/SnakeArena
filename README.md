@@ -8,7 +8,7 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 
 ## Spielmodi
 
-- **Lokales Spiel:** du gegen KIs. Spielfeldgröße, Spielerzahl, Extras, Nitro, Sudden Death, durchlässige Ränder u. v. m. sind im Setup einstellbar.
+- **Lokales Spiel:** du gegen KIs – oder zu zweit im Splitscreen am selben Rechner, auf Wunsch mit KIs. Spielfeldgröße, Spielerzahl, Extras, Nitro, Sudden Death, durchlässige Ränder u. v. m. sind im Setup einstellbar.
 - **Multiplayer:** online mit anderen, direkt zwischen den Browsern per WebRTC. Freie Plätze lassen sich mit KIs füllen.
 - **KI-Arena:** Python-KIs spielen gegeneinander – entweder als Wiedergabe der globalen Turniere oder live im Browser berechnet.
 - **Statistik:** Ranglisten und Detailauswertungen pro KI bzw. Spieler, mit Replays der letzten Spiele.
@@ -20,7 +20,7 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 - **Extras** liegen eine Weile auf dem Feld:
   - *Triple Shot* – jeder Schuss wird zur Salve aus drei Projektilen.
   - *Schild* – durch Spuren hindurchfahren und sie dabei zerstören (Arena-Wände bleiben tödlich).
-  - *Heavy Shot* – Projektile sprengen auch die Nachbarfelder weg; ein direkter Kopftreffer ist tödlich.
+  - *Heavy Shot* – stärkere Projektile, die in einem 3x3-Bereich explodieren und dabei auch Nachbarfelder und sogar Gegner wegsprengen. Nur ein Schild schützt.
 - **Sudden Death** (optional) schließt die Arena ab einer einstellbaren Zeit Ring für Ring.
 
 ## Steuerung
@@ -35,6 +35,10 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 | K / F | eigener Schlange folgen / ganzes Feld zeigen |
 | N · G · C · M | Namen · Glow · CRT-Filter · Ton an/aus |
 | P / ESC | Pause / Menü |
+
+**Splitscreen:** Spieler 1 lenkt mit WASD und schießt mit der linken Umschalttaste (oder Tab, `<`), Spieler 2 lenkt mit den Pfeiltasten und schießt mit Ziffernblock 0 (oder Ziffernblock-Enter, rechte Umschalttaste).
+
+**Touch:** Auf Smartphones und Tablets erscheinen Bildschirm-Buttons zum Lenken, Schießen, für Pause und Kamera. Gespielt wird im Querformat.
 
 Die Menüs lassen sich vollständig per Tastatur bedienen.
 
@@ -79,13 +83,13 @@ Claudopus wurde von Claude (Modell Opus 5.5) entwickelt. Die Gewichte wurden in 
 
 ## KI-Turniere
 
-Eine GitHub Action ([`tournament.yml`](.github/workflows/tournament.yml)) lässt alle KIs aus `ais/` regelmäßig headless gegeneinander antreten – alle 6 Stunden, nach jeder Änderung in `ais/` auf `main` und auf Wunsch manuell:
+Eine GitHub Action ([`tournament.yml`](.github/workflows/tournament.yml)) lässt alle KIs aus `ais/` regelmäßig automatisiert gegeneinander antreten. Auch jede Änderung in `ais/` auf `main` (oder ein manueller Trigger) starten einen neuen 30-minütigen Turnier-Durchlauf:
 
 ```bash
 gh workflow run tournament.yml -f minutes=30 -f workers=4
 ```
 
-Die Ergebnisse (Rangliste, letzte Spiele, Replays) landen auf dem Branch `stats` und werden anschließend mit der Seite veröffentlicht. Der Branch besteht immer aus genau einem Commit, damit das Repository nicht wächst.
+Die Ergebnisse (Rangliste, letzte Spiele, Replays) landen auf dem Branch `stats` und werden anschließend mit der Seite veröffentlicht.
 
 ## Entwicklung
 

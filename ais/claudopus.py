@@ -9,8 +9,8 @@ Die KI unterscheidet zwei Lagen:
    - *Gebiet:* Wie viele Felder in der Nähe erreiche ich vor allen Gegnern (Voronoi)? Das ist mit
      Abstand das stärkste Kriterium – wer früh mehr Fläche absteckt, überlebt am Ende länger.
    - *Raum:* Wie viel Platz bleibt hinter dem Zug erreichbar (eine Bewegung kann den Raum teilen)?
-   - *Gefahren:* Felder, auf die ein Gegnerkopf fahren kann, Heavy-Projektile und Felder, die
-     Sudden Death gleich schließt, werden stark bestraft.
+   - *Gefahren:* Felder, auf die ein Gegnerkopf fahren kann, die Bahn von Heavy-Projektilen samt
+     Nachbarfeldern und Felder, die Sudden Death gleich schließt, werden stark bestraft.
    - *Extras* ziehen an, wenn Claudopus sie vor allen anderen erreicht.
 
 **2. Endspiel – kein Gegner erreicht meinen Bereich mehr.**
@@ -26,8 +26,8 @@ welcher Stelle des Füllwegs es den Bereich durch die Wand verlassen sollte: ers
 möglich vom eigenen Bereich ausfahren, dann ausbrechen. Umkämpfte Bereiche zählen dabei weniger,
 weil Gegner sie währenddessen füllen.
 
-**Heavy Shot:** Steht ein ungeschützter Gegnerkopf in der Schusslinie und kann kaum ausweichen,
-wird gefeuert.
+**Heavy Shot:** Ist ein ungeschützter Gegnerkopf in der Schusslinie oder direkt daneben, wird
+gefeuert – das Projektil zündet neben Köpfen, und seine 3×3-Explosion ist tödlich.
 
 Die Gewichte wurden in vielen tausend Headless-Spielen (Duell, 4er-Spiele, gemischte Felder)
 gegeneinander abgestimmt.
@@ -57,7 +57,7 @@ NITRO_START_COST = 30  # Nitro einschalten muss sich deutlich lohnen
 NITRO_KEEP_COST = 5  # laufendes Nitro weiterzunutzen kostet weniger
 HEAD_PENALTY = 500  # Feld, auf das ein Gegnerkopf fahren kann
 HEAD_PENALTY_SHIELD = 900  # … wenn der Gegner einen Schild hat
-HEAVY_PENALTY = 1200  # Flugbahn eines gegnerischen Heavy-Projektils
+HEAVY_PENALTY = 1200  # Bahn eines gegnerischen Heavy-Projektils samt Nachbarfeldern
 
 # --- Ausbrechen per Schuss ---------------------------------------------------
 BREAKOUT_FACTOR = 1.1  # Kampfphase: Platz hinter der Wand > aktueller Raum * Faktor + Zuschlag
@@ -438,7 +438,8 @@ class Claudopus(Bot):
             for proj in state.projectiles:
                 if not proj.heavy or proj.owner == me.id:
                     continue
-                for p in state.projectile_path(proj, ticks=2):
+                # Bahn plus Nachbarfelder: Zünder und Explosion sind dort tödlich
+                for p in state.blast_zone(proj, ticks=2):
                     threats[p] = threats.get(p, 0) + HEAVY_PENALTY
         return threats
 
@@ -598,22 +599,35 @@ class Claudopus(Bot):
         return Action(turn, nitro=False)
 
     def _heavy_attack(self, state, direction):
+        """
+        Heavy Shot lohnt sich, wenn das Projektil in Richtung ``direction`` einen ungeschützten
+        Gegnerkopf trifft oder neben ihm explodiert: Es zündet neben Köpfen (Annäherungszünder),
+        und die 3×3-Explosion ist tödlich – auch beim Einschlag in eine Spur.
+        """
         me = state.me
         if me.effects.heavy <= 0 or not me.can_shoot:
             return False
+
+        def enemy_near(p, radius):
+            for dy in range(-radius, radius + 1):
+                for dx in range(-radius, radius + 1):
+                    t = state.snake_at(p[0] + dx, p[1] + dy)
+                    if t is not None and not t.is_me and t.effects.shield <= 1:
+                        return t
+            return None
+
         pos = me.head
         for k in range(1, min(16, max(state.width, state.height))):
             pos = state.step(pos, direction)
             if not state.in_bounds(*pos):
                 return False
-            target = state.snake_at(*pos)
-            if target is not None and not target.is_me:
-                if target.effects.shield > 0:
-                    return False
-                if k <= self.speed:
-                    return True  # Treffer noch in diesem Tick
-                # Gegner auf derselben Linie (auf mich zu oder von mir weg) entkommt kaum.
-                return target.dir in (direction, (direction + 2) % 4) and k <= 10
+            # Diesen Tick erreicht das Projektil das Feld, bevor sich jemand bewegt: Treffer sicher
+            if k <= self.speed and enemy_near(pos, 1) is not None:
+                return True
             if state.cell_code(*pos) != 0:
-                return False
+                return False  # Einschlag in eine Spur ohne Gegner in der Nähe
+            # Weiter weg: Gegner nahe der Bahn, der kaum noch ausweichen kann
+            target = enemy_near(pos, 1)
+            if target is not None and k <= 10:
+                return True
         return False
