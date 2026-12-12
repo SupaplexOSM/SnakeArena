@@ -39,7 +39,7 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 
 **Splitscreen:** Schuss und Nitro liegen je Spieler direkt nebeneinander. Spieler 1 lenkt mit WASD, schießt mit der linken Umschalttaste (oder `<`) und hält Tab für Nitro. Spieler 2 lenkt mit den Pfeiltasten, schießt mit der rechten Umschalttaste (oder Ziffernblock 0) und hält Enter (oder Ziffernblock-Enter/-Komma) für Nitro.
 
-**Touch:** Auf Smartphones und Tablets erscheinen Bildschirm-Buttons zum Lenken, für Pause und Kamera; unten liegt in der Mitte Nitro (halten), links und rechts davon je ein Schuss-Knopf – geschossen wird mit der Hand, die gerade nicht lenkt. Gespielt wird im Querformat.
+**Touch:** Auf Smartphones und Tablets erscheinen halbtransparente Bildschirm-Buttons: links ▲ ◀ ▼, rechts ▲ ▶ ▼, unten eine breite Schusstaste, oben kleine Knöpfe für Pause, Kamera, Namen und Ton. Nitro läuft, solange der Button der aktuellen Fahrtrichtung gehalten wird (auch nach dem Abbiegen weiter halten); kurzes Antippen lenkt nur. Gespielt wird im Querformat.
 
 Die Menüs lassen sich vollständig per Tastatur bedienen.
 

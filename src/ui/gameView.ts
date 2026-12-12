@@ -114,7 +114,10 @@ export class GameView {
   );
   private readonly playArea: HTMLElement;
   private readonly screenEl: HTMLElement;
-  private readonly touchEls: HTMLElement[] = createTouchControls();
+  private readonly touch = createTouchControls(() => {
+    const me = this.humanId !== null ? this.state?.snakes[this.humanId] : undefined;
+    return me?.alive ? me.dir : null;
+  });
   /** Rechte Hälfte im Splitscreen (wird beim ersten Bedarf angelegt). */
   private pane2: Pane | null = null;
   private splitActive = false;
@@ -158,7 +161,7 @@ export class GameView {
       h('header', { class: 'hud' }, this.statsEl, this.playersEl),
       this.playArea,
       h('footer', { class: 'help' }, help),
-      ...this.touchEls,
+      ...this.touch.elements,
       h('div', { class: 'rotate-hint' }, h('div', { class: 'rotate-icon' }), 'Bitte ins Querformat drehen'),
     );
     container.append(this.screenEl);
@@ -485,7 +488,7 @@ export class GameView {
   /** Von der Touch-Steuerung verdeckte Ränder der Spielfläche (sonst keine). */
   private touchInsets(): ViewInsets {
     if (!touchUiActive() || this.splitActive || this.secondId !== null) return NO_INSETS;
-    const [left, right, bottom] = this.touchEls.map((el) => el.getBoundingClientRect());
+    const [left, right, bottom] = [this.touch.left, this.touch.right, this.touch.bottom].map((el) => el.getBoundingClientRect());
     if (!left!.width) return NO_INSETS;
     const area = this.canvas.getBoundingClientRect();
     return {

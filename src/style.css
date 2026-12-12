@@ -1847,6 +1847,7 @@ input[type='checkbox']:focus-visible,
 /* ---------- Touch-Steuerung (Smartphone/Tablet, Querformat) ---------- */
 .touch-col,
 .touch-bottom,
+.touch-top,
 .rotate-hint {
   display: none;
 }
@@ -1868,59 +1869,85 @@ html.touch body {
 }
 html.touch .play-screen:not(.two-humans) {
   --touch-col: clamp(64px, 12vw, 120px);
-  /* Untere Leiste: so hoch wie die ▼-Buttons in den Seitenspalten (deren letzte Zeile) */
-  --touch-bottom: clamp(60px, 24vh, 120px);
   --touch-gap: 8px;
+  /* Drei gleich hohe Zeilen unter dem HUD: ▲ | ◀/▶ | ▼ – die Schusstaste liegt in der untersten */
   display: grid;
   grid-template-columns:
     calc(var(--touch-col) + env(safe-area-inset-left))
     minmax(0, 1fr)
     calc(var(--touch-col) + env(safe-area-inset-right));
-  grid-template-rows: auto minmax(0, 1fr) calc(var(--touch-bottom) + env(safe-area-inset-bottom));
-  grid-template-areas:
-    'hud hud hud'
-    'left play right'
-    'left shoot right';
+  grid-template-rows: auto repeat(3, minmax(0, 1fr));
+  padding-bottom: env(safe-area-inset-bottom);
 }
 html.touch .play-screen:not(.two-humans) .hud {
-  grid-area: hud;
+  grid-column: 1 / 4;
+  grid-row: 1;
   padding: 4px 8px;
   gap: 4px 12px;
 }
 /* Die Spielfläche liegt unter den Buttons und nutzt den ganzen Bildschirm */
 html.touch .play-screen:not(.two-humans) .play-area {
-  grid-row: 2 / 4;
+  grid-row: 2 / 5;
   grid-column: 1 / 4;
 }
 html.touch .play-screen:not(.two-humans) .help {
   display: none;
 }
-html.touch .play-screen:not(.two-humans) .touch-col,
-html.touch .play-screen:not(.two-humans) .touch-bottom {
-  z-index: 5;
-  pointer-events: none;
-}
+/* Gleich hohe Buttons: je Zeile zusammen 1,5 × Abstand oben/unten, am Rand der volle Abstand */
+/* Die Spalten selbst sind unsichtbar: ihre Buttons sitzen direkt in den Zeilen des Rasters */
 html.touch .play-screen:not(.two-humans) .touch-col {
-  display: grid;
-  /* letzte Zeile deckt sich exakt mit der Innenhöhe der unteren Leiste */
-  grid-template-rows: 1fr 1.2fr calc(var(--touch-bottom) - 2 * var(--touch-gap));
-  gap: var(--touch-gap);
-  padding: var(--touch-gap);
-  padding-bottom: calc(var(--touch-gap) + env(safe-area-inset-bottom));
+  display: contents;
 }
-html.touch .play-screen:not(.two-humans) .touch-left {
-  grid-area: left;
-  padding-left: calc(var(--touch-gap) + env(safe-area-inset-left));
+html.touch .play-screen:not(.two-humans) .touch-btn {
+  position: relative;
+  z-index: 5;
+  margin: calc(var(--touch-gap) / 2);
 }
-html.touch .play-screen:not(.two-humans) .touch-right {
-  grid-area: right;
-  padding-right: calc(var(--touch-gap) + env(safe-area-inset-right));
+html.touch .play-screen:not(.two-humans) .touch-left .touch-btn {
+  grid-column: 1;
+  margin-left: calc(var(--touch-gap) + env(safe-area-inset-left));
+}
+html.touch .play-screen:not(.two-humans) .touch-right .touch-btn {
+  grid-column: 3;
+  margin-right: calc(var(--touch-gap) + env(safe-area-inset-right));
+}
+html.touch .play-screen:not(.two-humans) .touch-dir.up {
+  grid-row: 2;
+  margin-top: var(--touch-gap);
+}
+html.touch .play-screen:not(.two-humans) .touch-dir.side {
+  grid-row: 3;
+  margin-block: calc(var(--touch-gap) * 0.75);
+}
+html.touch .play-screen:not(.two-humans) .touch-dir.down,
+html.touch .play-screen:not(.two-humans) .touch-shoot {
+  grid-row: 4;
+  margin-bottom: var(--touch-gap);
 }
 html.touch .play-screen:not(.two-humans) .touch-bottom {
-  grid-area: shoot;
+  display: contents;
+}
+html.touch .play-screen:not(.two-humans) .touch-shoot {
+  grid-column: 2;
+}
+/* Kleine Knöpfe oben neben den ▲-Buttons */
+html.touch .play-screen:not(.two-humans) .touch-top {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--touch-gap);
+  padding: var(--touch-gap) calc(var(--touch-gap) / 2) 0;
+  pointer-events: none;
+  z-index: 5;
+}
+.touch-top-group {
   display: flex;
   gap: var(--touch-gap);
-  padding: var(--touch-gap) 0 calc(var(--touch-gap) + env(safe-area-inset-bottom));
+}
+html.touch .play-screen:not(.two-humans) .touch-top .touch-btn {
+  margin: 0;
 }
 /* Halbtransparente Schaltflächen über dem Spielfeld */
 .touch-btn {
@@ -1948,7 +1975,8 @@ html.touch .play-screen:not(.two-humans) .touch-bottom {
   border-color: rgba(255, 230, 0, 0.7);
 }
 .touch-small {
-  flex: 0 0 clamp(44px, 8vw, 72px);
+  height: 30px;
+  padding: 0 10px;
   color: rgba(232, 226, 255, 0.5);
   border-color: rgba(138, 127, 181, 0.35);
   background: rgba(138, 127, 181, 0.06);
@@ -1961,18 +1989,6 @@ html.touch .play-screen:not(.two-humans) .touch-bottom {
   color: rgba(255, 43, 214, 0.7);
   letter-spacing: 2px;
 }
-.touch-nitro {
-  flex: 1;
-  border-color: rgba(255, 230, 0, 0.35);
-  background: rgba(255, 230, 0, 0.06);
-  color: rgba(255, 230, 0, 0.7);
-  letter-spacing: 2px;
-}
-.touch-nitro.pressed {
-  background: rgba(255, 230, 0, 0.3);
-  color: var(--yellow);
-  border-color: rgba(255, 230, 0, 0.8);
-}
 .touch-shoot.pressed {
   background: rgba(255, 43, 214, 0.3);
   color: var(--magenta);
@@ -1980,7 +1996,7 @@ html.touch .play-screen:not(.two-humans) .touch-bottom {
 }
 /* Hinweise nicht unter der Schusstaste verstecken */
 html.touch .play-screen:not(.two-humans) .toast {
-  bottom: calc(var(--touch-bottom) + env(safe-area-inset-bottom) + 8px);
+  bottom: calc(100% / 3 + 8px);
 }
 /* Im Spiel: Overlays dürfen nicht über die verkleinerte Spielfläche hinausragen */
 html.touch .play-area .panel {
@@ -2081,5 +2097,6 @@ input[type='checkbox']:hover:not(:disabled) {
   text-shadow: 0 0 6px var(--yellow);
 }
 html.touch .play-screen:not(.two-humans) .issues {
+  top: 48px;
   left: calc(var(--touch-col) + env(safe-area-inset-left) + 12px);
 }
