@@ -36,10 +36,10 @@ type Phase = 'loading' | 'countdown' | 'running' | 'paused' | 'over';
 export const COUNTDOWN_MS = 3000;
 
 export const PLAY_HELP =
-  'Pfeile/WASD lenken · Leertaste schießen · Umschalttaste halten: Nitro · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · K eigene Schlange/Übersicht · F Übersicht · N Namen · M Ton';
+  'Pfeile/WASD lenken · Fahrtrichtung halten: Nitro · Leertaste schießen · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · K eigene Schlange/Übersicht · F Übersicht · N Namen · M Ton';
 
 export const SPLIT_HELP =
-  'Spieler 1: WASD lenken, linke Umschalttaste schießen, Tab halten: Nitro · Spieler 2: Pfeile lenken, rechte Umschalttaste schießen, Enter halten: Nitro · K Verfolgen/Übersicht · N Namen · M Ton';
+  'Spieler 1: WASD lenken, linke Umschalttaste schießen · Spieler 2: Pfeile lenken, rechte Umschalttaste schießen · Fahrtrichtung halten: Nitro · K Verfolgen/Übersicht · N Namen · M Ton';
 
 export const SPECTATE_HELP =
   'Nur KIs · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · F Übersicht · N Namen · M Ton';
@@ -206,7 +206,7 @@ export function playScreen(opts: PlayOptions): Screen {
         else if (phase !== 'running') return;
         phase = 'paused';
         clock?.stop();
-        inputs.forEach((input) => input.releaseNitro());
+        inputs.forEach((input) => input.releaseKeys());
       } else {
         if (phase !== 'paused') return;
         if (countdownLeft !== null) {
@@ -245,7 +245,7 @@ export function playScreen(opts: PlayOptions): Screen {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
       if (phase === 'running' || phase === 'countdown') {
-        // Nur lebende Menschen steuern – sonst bliebe z. B. Enter (Nitro von Spieler 2) für „neu“ blockiert
+        // Nur lebende Menschen steuern – sonst bliebe z. B. Ziffernblock-Enter (Schuss von Spieler 2) für „neu“ blockiert
         if (inputs.some((input, i) => state.snakes[opts.humanIds[i]!]!.alive && input.handleKey(e))) {
           e.preventDefault();
           return;
@@ -276,8 +276,8 @@ export function playScreen(opts: PlayOptions): Screen {
     const onKeyUp = (e: KeyboardEvent) => {
       if (inputs.some((input) => input.handleKeyUp(e))) e.preventDefault();
     };
-    // Fenster verliert den Fokus: keyup kommt dann nicht mehr an – Nitro loslassen
-    const onBlur = () => inputs.forEach((input) => input.releaseNitro());
+    // Fenster verliert den Fokus: keyup kommt dann nicht mehr an – alle Tasten (und Nitro) loslassen
+    const onBlur = () => inputs.forEach((input) => input.releaseKeys());
     const onVisibility = () => {
       if (document.hidden && (phase === 'running' || phase === 'countdown')) setPaused(true);
     };

@@ -14,33 +14,35 @@ const WASD_DIRS: Record<string, Dir> = {
 };
 const KEY_DIRS: Record<string, Dir> = { ...ARROW_DIRS, ...WASD_DIRS };
 
+/**
+ * So lange muss eine Richtungstaste gehalten werden, bis Nitro zündet, wenn mit ihr abgebogen wurde.
+ * Kurzes Antippen zum Lenken löst so nie Nitro aus.
+ */
+export const NITRO_HOLD_MS = 300;
+
 /** Tastenbelegung eines Spielers (`KeyboardEvent.code`). */
 export interface KeyMap {
   dirs: Readonly<Record<string, Dir>>;
   shoot: readonly string[];
-  /** Nitro, solange gehalten. */
-  nitro: readonly string[];
 }
 
 const SOLO_SHOOT = ['Space'];
-const SOLO_NITRO = ['ShiftLeft', 'ShiftRight'];
 
-/** Einzelspiel und Mehrspieler: Pfeile oder WASD, Leertaste schießt, Umschalttaste (halten) = Nitro. */
-export const SOLO_KEYS: KeyMap = { dirs: KEY_DIRS, shoot: SOLO_SHOOT, nitro: SOLO_NITRO };
+/** Einzelspiel und Mehrspieler: Pfeile oder WASD (halten = Nitro), Leertaste schießt. */
+export const SOLO_KEYS: KeyMap = { dirs: KEY_DIRS, shoot: SOLO_SHOOT };
 
 /**
- * Splitscreen: Schuss und Nitro liegen je Spieler direkt nebeneinander (eine Hand).
- * Spieler 1 lenkt mit WASD, schießt mit linker Umschalttaste oder `<`, Nitro mit Tab.
- * Spieler 2 lenkt mit den Pfeilen, schießt mit rechter Umschalttaste oder Ziffernblock 0,
- * Nitro mit Enter, Ziffernblock-Enter oder Ziffernblock-Komma.
+ * Splitscreen: Spieler 1 lenkt mit WASD und schießt mit linker Umschalttaste, Tab oder `<`.
+ * Spieler 2 lenkt mit den Pfeilen und schießt mit rechter Umschalttaste, Ziffernblock 0 oder
+ * Ziffernblock-Enter. Nitro wie immer: Richtungstaste halten.
  */
 export const SPLIT_KEYS: readonly [KeyMap, KeyMap] = [
-  { dirs: WASD_DIRS, shoot: ['ShiftLeft', 'IntlBackslash'], nitro: ['Tab'] },
-  { dirs: ARROW_DIRS, shoot: ['ShiftRight', 'Numpad0'], nitro: ['Enter', 'NumpadEnter', 'NumpadDecimal'] },
+  { dirs: WASD_DIRS, shoot: ['ShiftLeft', 'Tab', 'IntlBackslash'] },
+  { dirs: ARROW_DIRS, shoot: ['ShiftRight', 'Numpad0', 'NumpadEnter'] },
 ];
 
-/** Tastendruck, wie er im Mehrspieler-Modus an den Host geschickt wird. */
-export type KeyEvent = { k: 'dir'; d: Dir; r?: boolean } | { k: 'shoot' } | { k: 'nitro'; on: boolean };
+/** Tastendruck, wie er im Mehrspieler-Modus an den Host geschickt wird (`up`: losgelassen). */
+export type KeyEvent = { k: 'dir'; d: Dir; r?: boolean; up?: boolean } | { k: 'shoot' };
 
 /**
  * Übersetzt einen Tastatur-Event (keydown bzw. keyup) in ein `KeyEvent` (oder `null`, wenn es keine
@@ -48,12 +50,22 @@ export type KeyEvent = { k: 'dir'; d: Dir; r?: boolean } | { k: 'shoot' } | { k:
  */
 export function toKeyEvent(e: KeyboardEvent): KeyEvent | null {
   const up = e.type === 'keyup';
-  if (SOLO_NITRO.includes(e.code)) return e.repeat ? null : { k: 'nitro', on: !up };
-  if (up) return null;
   const dir = KEY_DIRS[e.code];
-  if (dir !== undefined) return { k: 'dir', d: dir, r: e.repeat || undefined };
+  if (dir !== undefined) {
+    if (up) return { k: 'dir', d: dir, up: true };
+    return { k: 'dir', d: dir, r: e.repeat || undefined };
+  }
+  if (up) return null;
   if (SOLO_SHOOT.includes(e.code)) return { k: 'shoot' };
   return null;
+}
+
+/** Eine gehaltene Richtungstaste. */
+interface HeldDir {
+  dir: Dir;
+  since: number;
+  /** Beim Drücken war das schon die Fahrtrichtung: Nitro sofort. */
+  straight: boolean;
 }
 
 /**
@@ -61,15 +73,16 @@ export function toKeyEvent(e: KeyboardEvent): KeyEvent | null {
  * Puffert bis zu 2 Richtungswechsel, damit schnelle Doppeldrehungen (z. B. Wende in zwei Schritten)
  * nicht verloren gehen. 180°-Wenden werden ignoriert.
  *
- * Nitro läuft, solange die Nitro-Taste gehalten wird (und Ladung da ist). Auch ein kurzer Druck
- * zwischen zwei Ticks zündet Nitro für mindestens einen Tick.
+ * Nitro: Solange die Taste der aktuellen Fahrtrichtung gehalten wird, läuft Nitro (und Ladung ist
+ * da) – auch ein kurzer Druck zwischen zwei Ticks zündet für mindestens einen Tick. Wird mit einer
+ * Taste abgebogen, zündet Nitro erst, wenn sie danach weiter gehalten wird ({@link NITRO_HOLD_MS}).
  */
 export class KeyboardInput {
   private queue: Dir[] = [];
   private shootQueued = false;
-  /** Gedrückte Nitro-Tasten (mehrere Tasten je Spieler möglich). */
-  private nitroKeys = new Set<string>();
-  /** Nitro wurde seit dem letzten Tick gedrückt (auch wenn schon wieder losgelassen). */
+  /** Gehaltene Richtungstasten (nach `KeyboardEvent.code` bzw. `net<Richtung>`). */
+  private held = new Map<string, HeldDir>();
+  /** Nitro wurde seit dem letzten Tick in Fahrtrichtung gedrückt (auch wenn schon wieder losgelassen). */
   private nitroTapped = false;
   /** Nitro war im letzten Tick aktiv (erkennt leeren Speicher). */
   private wasActive = false;
@@ -79,17 +92,14 @@ export class KeyboardInput {
   constructor(
     private readonly currentDir: () => Dir,
     private readonly keys: KeyMap = SOLO_KEYS,
+    private readonly now: () => number = () => performance.now(),
   ) {}
 
   /** Gibt `true` zurück, wenn die Taste zur Steuerung gehört. */
   handleKey(e: KeyboardEvent): boolean {
-    if (this.keys.nitro.includes(e.code)) {
-      if (!e.repeat) this.setNitro(e.code, true);
-      return true;
-    }
     const dir = this.keys.dirs[e.code];
     if (dir !== undefined) {
-      this.pressDir(dir, e.repeat);
+      if (!e.repeat) this.holdDir(e.code, dir);
       return true;
     }
     if (this.keys.shoot.includes(e.code)) {
@@ -101,8 +111,8 @@ export class KeyboardInput {
 
   /** Losgelassene Taste; gibt `true` zurück, wenn sie zur Steuerung gehört. */
   handleKeyUp(e: KeyboardEvent): boolean {
-    if (!this.keys.nitro.includes(e.code)) return false;
-    this.setNitro(e.code, false);
+    if (this.keys.dirs[e.code] === undefined) return false;
+    this.releaseDir(e.code);
     return true;
   }
 
@@ -110,20 +120,27 @@ export class KeyboardInput {
     this.shootQueued = true;
   }
 
-  /** Nitro-Taste `key` gedrückt bzw. losgelassen. */
-  setNitro(key: string, down: boolean): void {
-    if (down) {
-      this.nitroKeys.add(key);
+  /** Richtungstaste `key` gedrückt: lenkt und merkt sie sich fürs Nitro. */
+  holdDir(key: string, dir: Dir): void {
+    if (this.held.has(key)) return;
+    const straight = this.queue.length === 0 && dir === this.currentDir();
+    this.held.set(key, { dir, since: this.now(), straight });
+    if (straight) {
+      // Neuer Druck in Fahrtrichtung zündet wieder (auch nach leerem Speicher)
       this.nitroTapped = true;
-    } else {
-      this.nitroKeys.delete(key);
-      if (this.nitroKeys.size === 0) this.nitroBlocked = false;
+      this.nitroBlocked = false;
     }
+    this.pressDir(dir);
   }
 
-  /** Alle Nitro-Tasten loslassen (z. B. wenn das Fenster den Fokus verliert). */
-  releaseNitro(): void {
-    this.nitroKeys.clear();
+  /** Richtungstaste `key` losgelassen. */
+  releaseDir(key: string): void {
+    this.held.delete(key);
+  }
+
+  /** Alle Tasten loslassen (z. B. wenn das Fenster den Fokus verliert oder pausiert wird). */
+  releaseKeys(): void {
+    this.held.clear();
     this.nitroBlocked = false;
   }
 
@@ -133,12 +150,22 @@ export class KeyboardInput {
     if (this.queue.length < 2) this.queue.push(dir);
   }
 
+  /** Wird gerade Nitro für Fahrtrichtung `dir` gehalten? */
+  private nitroHeld(dir: Dir): boolean {
+    const t = this.now();
+    for (const h of this.held.values()) {
+      if (h.dir === dir && (h.straight || t - h.since >= NITRO_HOLD_MS)) return true;
+    }
+    return false;
+  }
+
   /** Aktion für den nächsten Tick (verbraucht gepufferte Eingaben). */
   nextAction(dir: Dir, nitroActive = false): Action {
     const shoot = this.shootQueued;
     this.shootQueued = false;
-    const held = this.nitroKeys.size > 0;
-    if (held && this.wasActive && !nitroActive) this.nitroBlocked = true;
+    const held = this.nitroHeld(dir);
+    if (!held) this.nitroBlocked = false;
+    else if (this.wasActive && !nitroActive) this.nitroBlocked = true;
     const want = !this.nitroBlocked && (held || this.nitroTapped);
     this.nitroTapped = false;
     this.wasActive = nitroActive || want;
@@ -154,14 +181,16 @@ export class KeyboardInput {
   /** Wendet ein (z. B. über das Netz empfangenes) `KeyEvent` an. */
   apply(ev: KeyEvent): void {
     if (ev.k === 'shoot') this.pressShoot();
-    else if (ev.k === 'nitro') this.setNitro('net', ev.on === true);
-    else if (ev.k === 'dir' && ev.d >= 0 && ev.d <= 3) this.pressDir(ev.d, ev.r === true);
+    else if (ev.k === 'dir' && ev.d >= 0 && ev.d <= 3) {
+      if (ev.up === true) this.releaseDir(`net${ev.d}`);
+      else if (ev.r !== true) this.holdDir(`net${ev.d}`, ev.d);
+    }
   }
 
   reset(): void {
     this.queue = [];
     this.shootQueued = false;
-    this.nitroKeys.clear();
+    this.held.clear();
     this.nitroTapped = false;
     this.wasActive = false;
     this.nitroBlocked = false;

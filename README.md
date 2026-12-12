@@ -30,16 +30,16 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 |---|---|
 | Pfeiltasten / WASD | Lenken (absolute Richtung, keine 180°-Wende) |
 | Leertaste | Schießen |
-| Umschalttaste (halten) | Nitro, solange gedrückt (und Ladung da ist) |
+| Fahrtrichtung halten | Nitro, solange gedrückt (und Ladung da ist); nach dem Abbiegen die Taste einfach weiter halten – kurzes Antippen lenkt nur |
 | Maus | Ansicht ziehen und zoomen; Klick auf einen Kopf folgt dieser Schlange |
 | K | eigener Schlange folgen / zurück zum ganzen Feld |
 | F / Doppelklick | ganzes Feld zeigen |
 | N · G · C · M | Namen · Glow · CRT-Filter · Ton an/aus |
 | P / ESC | Pause / Menü (auch während des Countdowns) |
 
-**Splitscreen:** Schuss und Nitro liegen je Spieler direkt nebeneinander. Spieler 1 lenkt mit WASD, schießt mit der linken Umschalttaste (oder `<`) und hält Tab für Nitro. Spieler 2 lenkt mit den Pfeiltasten, schießt mit der rechten Umschalttaste (oder Ziffernblock 0) und hält Enter (oder Ziffernblock-Enter/-Komma) für Nitro.
+**Splitscreen:** Spieler 1 lenkt mit WASD und schießt mit der linken Umschalttaste (oder Tab, `<`). Spieler 2 lenkt mit den Pfeiltasten und schießt mit der rechten Umschalttaste (oder Ziffernblock 0/Enter). Nitro wie immer: Fahrtrichtung halten.
 
-**Touch:** Auf Smartphones und Tablets erscheinen halbtransparente Bildschirm-Buttons: links ▲ ◀ ▼, rechts ▲ ▶ ▼, unten eine breite Schusstaste, oben kleine Knöpfe für Pause, Kamera, Namen und Ton. Nitro läuft, solange der Button der aktuellen Fahrtrichtung gehalten wird (auch nach dem Abbiegen weiter halten); kurzes Antippen lenkt nur. Gespielt wird im Querformat.
+**Touch:** Auf Smartphones und Tablets erscheinen halbtransparente Bildschirm-Buttons: links ▲ ◀ ▼, rechts ▲ ▶ ▼, unten eine breite Schusstaste, oben kleine Knöpfe für Pause, Kamera, Namen und Ton. Nitro funktioniert wie auf der Tastatur. Gespielt wird im Querformat.
 
 Die Menüs lassen sich vollständig per Tastatur bedienen.
 

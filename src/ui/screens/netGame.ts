@@ -177,8 +177,12 @@ export function netGameScreen(session: NetSession): Screen {
     const onKeyUp = (e: KeyboardEvent) => {
       if (session.localKey(e)) e.preventDefault();
     };
-    // Fokus weg: keyup kommt nicht mehr an – Nitro loslassen
-    const onBlur = () => session.localKey({ type: 'keyup', code: 'ShiftLeft', repeat: false } as KeyboardEvent);
+    // Fokus weg: keyup kommt nicht mehr an – alle Richtungen (und damit Nitro) loslassen
+    const onBlur = () => {
+      for (const code of ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft']) {
+        session.localKey({ type: 'keyup', code, repeat: false } as KeyboardEvent);
+      }
+    };
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);

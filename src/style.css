@@ -2100,3 +2100,8 @@ html.touch .play-screen:not(.two-humans) .issues {
   top: 48px;
   left: calc(var(--touch-col) + env(safe-area-inset-left) + 12px);
 }
+/* Pause-, Bestätigungs- und Ergebnis-Menü liegen über der Touch-Steuerung: Ihre Buttons bekommen
+   die Berührung, nicht etwa die Schusstaste darunter. */
+html.touch .play-screen:not(.two-humans):has(.play-area > .overlay.dim:not(.hidden)) .play-area {
+  z-index: 6;
+}

@@ -114,10 +114,7 @@ export class GameView {
   );
   private readonly playArea: HTMLElement;
   private readonly screenEl: HTMLElement;
-  private readonly touch = createTouchControls(() => {
-    const me = this.humanId !== null ? this.state?.snakes[this.humanId] : undefined;
-    return me?.alive ? me.dir : null;
-  });
+  private readonly touch = createTouchControls();
   /** Rechte Hälfte im Splitscreen (wird beim ersten Bedarf angelegt). */
   private pane2: Pane | null = null;
   private splitActive = false;
