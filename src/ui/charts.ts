@@ -197,6 +197,8 @@ export interface DivergingDatum {
   meanDisplay: string;
   /** Weniger ist besser (z. B. Timeouts): Farben von „mehr“/„weniger“ tauschen. */
   lowerIsBetter?: boolean;
+  /** Absoluter Wert über alle Spiele für den Tooltip, z. B. „12 in 40 Spielen“. */
+  totalDisplay?: string;
 }
 
 /**
@@ -232,7 +234,9 @@ export function divergingBarList(data: DivergingDatum[], title: string, note?: s
           h('span', { class: 'div-track' }, h('i', { class: 'div-mid' }), fill),
           h('span', { class: `bar-value ${Math.abs(rel) < 0.005 ? '' : tone(rel > 0)}` }, pctText),
         );
-        const tip = `${d.label}: ${d.display} pro Spiel · Ø aller KIs ${d.meanDisplay} (${pctText})`;
+        const tip =
+          `${d.label}: ${d.display} pro Spiel · Ø aller KIs ${d.meanDisplay} (${pctText})` +
+          (d.totalDisplay ? ` · insgesamt ${d.totalDisplay}` : '');
         row.addEventListener('mousemove', (e) => showTip(e, tip));
         row.addEventListener('mouseleave', hideTip);
         return row;

@@ -20,8 +20,8 @@ export interface PlayerInit {
   aiId?: string;
 }
 
-export type ExtraType = 'triple' | 'shield' | 'heavy';
-export const EXTRA_TYPES: readonly ExtraType[] = ['triple', 'shield', 'heavy'];
+export type ExtraType = 'triple' | 'shield' | 'heavy' | 'rapid';
+export const EXTRA_TYPES: readonly ExtraType[] = ['triple', 'shield', 'heavy', 'rapid'];
 
 export interface SnakeStats {
   shots: number;
@@ -45,6 +45,8 @@ export interface SnakeEffects {
   triple: number;
   shield: number;
   heavy: number;
+  /** Rapid Fire: kürzere Nachladezeit. */
+  rapid: number;
 }
 
 export interface SnakeState {
@@ -273,12 +275,12 @@ export function addSnake(state: GameState, player: PlayerInit, spawn: Spawn): Sn
     shootCooldown: 0,
     burstLeft: 0,
     gapPending: false,
-    effects: { triple: 0, shield: 0, heavy: 0 },
+    effects: { triple: 0, shield: 0, heavy: 0, rapid: 0 },
     nitro: state.timing.nitroMax,
     nitroActive: false,
     stats: {
       shots: 0,
-      extras: { triple: 0, shield: 0, heavy: 0 },
+      extras: { triple: 0, shield: 0, heavy: 0, rapid: 0 },
       segmentsDestroyed: 0,
       kills: 0,
       heavyKills: 0,

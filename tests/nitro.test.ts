@@ -15,7 +15,7 @@ import {
   type GameState,
   type Spawn,
 } from '../src/engine';
-import { KeyboardInput } from '../src/game/input';
+import { KeyboardInput, SPLIT_KEYS, toKeyEvent } from '../src/game/input';
 import { decodeAction, encodeAction } from '../src/stats/replay';
 
 const go: Action = { turn: 0, shoot: false };
@@ -123,28 +123,73 @@ describe('Nitro', () => {
 });
 
 describe('Nitro-Steuerung per Tastatur', () => {
-  it('Taste der Fahrtrichtung schaltet Nitro um, Wiederholungen nicht', () => {
-    let dir = RIGHT;
+  // Node hat kein KeyboardEvent – die Eingabe nutzt nur type, code und repeat
+  const key = (type: 'keydown' | 'keyup', code: string, repeat = false) => ({ type, code, repeat }) as KeyboardEvent;
+
+  it('Nitro läuft, solange die Taste gehalten wird', () => {
+    const dir = RIGHT;
     const input = new KeyboardInput(() => dir);
-    input.pressDir(RIGHT);
-    expect(input.nextAction(dir, false).nitro).toBe(true);
-    input.pressDir(RIGHT);
-    expect(input.nextAction(dir, true).nitro).toBe(false);
-    input.pressDir(RIGHT, true); // gehaltene Taste
     expect(input.nextAction(dir, false).nitro).toBeUndefined();
-    input.pressDir(UP);
-    const a = input.nextAction(dir, false);
-    expect(a.turn).toBe(-1);
-    expect(a.nitro).toBeUndefined();
-    // Gegenrichtung: keine Wende, aber Nitro aus
+    expect(input.handleKey(key('keydown', 'ShiftLeft'))).toBe(true);
+    expect(input.nextAction(dir, false).nitro).toBe(true);
+    input.handleKey(key('keydown', 'ShiftLeft', true)); // Wiederholung ändert nichts
+    expect(input.nextAction(dir, true).nitro).toBe(true);
+    expect(input.handleKeyUp(key('keyup', 'ShiftLeft'))).toBe(true);
+    expect(input.nextAction(dir, true).nitro).toBe(false);
+    expect(input.nextAction(dir, false).nitro).toBeUndefined();
+  });
+
+  it('kurzer Druck zwischen zwei Ticks zündet trotzdem', () => {
+    const input = new KeyboardInput(() => RIGHT);
+    input.handleKey(key('keydown', 'ShiftRight'));
+    input.handleKeyUp(key('keyup', 'ShiftRight'));
+    expect(input.nextAction(RIGHT, false).nitro).toBe(true);
+    expect(input.nextAction(RIGHT, true).nitro).toBe(false);
+  });
+
+  it('leerer Speicher: erst nach Loslassen wieder zünden', () => {
+    const input = new KeyboardInput(() => RIGHT);
+    input.handleKey(key('keydown', 'ShiftLeft'));
+    expect(input.nextAction(RIGHT, false).nitro).toBe(true);
+    expect(input.nextAction(RIGHT, true).nitro).toBe(true);
+    // Speicher leer: Engine hat Nitro abgeschaltet, Taste noch gehalten
+    expect(input.nextAction(RIGHT, false).nitro).toBeUndefined();
+    expect(input.nextAction(RIGHT, false).nitro).toBeUndefined();
+    input.handleKeyUp(key('keyup', 'ShiftLeft'));
+    input.handleKey(key('keydown', 'ShiftLeft'));
+    expect(input.nextAction(RIGHT, false).nitro).toBe(true);
+  });
+
+  it('Richtungstasten schalten kein Nitro mehr', () => {
+    const input = new KeyboardInput(() => RIGHT);
+    input.pressDir(RIGHT);
+    expect(input.nextAction(RIGHT, false)).toEqual({ turn: 0, shoot: false, nitro: undefined });
     input.pressDir(LEFT);
-    expect(input.nextAction(dir, true)).toEqual({ turn: 0, shoot: false, nitro: false });
-    // Abbiegen lässt Nitro an
-    input.pressDir(DOWN);
-    expect(input.nextAction(dir, true)).toEqual({ turn: 1, shoot: false, nitro: undefined });
-    dir = LEFT;
-    input.pressDir(RIGHT); // Gegenrichtung von LEFT
-    expect(input.nextAction(dir, false)).toEqual({ turn: 0, shoot: false, nitro: false });
+    expect(input.nextAction(RIGHT, false)).toEqual({ turn: 0, shoot: false, nitro: undefined });
+    input.pressDir(UP);
+    expect(input.nextAction(RIGHT, false).turn).toBe(-1);
+  });
+
+  it('Splitscreen: Schuss und Nitro je Spieler getrennt', () => {
+    const p1 = new KeyboardInput(() => RIGHT, SPLIT_KEYS[0]);
+    const p2 = new KeyboardInput(() => RIGHT, SPLIT_KEYS[1]);
+    expect(p1.handleKey(key('keydown', 'Tab'))).toBe(true);
+    expect(p2.handleKey(key('keydown', 'Tab'))).toBe(false);
+    expect(p2.handleKey(key('keydown', 'Enter'))).toBe(true);
+    expect(p2.handleKey(key('keydown', 'ShiftRight'))).toBe(true);
+    expect(p1.nextAction(RIGHT, false)).toEqual({ turn: 0, shoot: false, nitro: true });
+    expect(p2.nextAction(RIGHT, false)).toEqual({ turn: 0, shoot: true, nitro: true });
+  });
+
+  it('übersetzt Tasten fürs Netz inkl. Loslassen', () => {
+    expect(toKeyEvent(key('keydown', 'ShiftLeft'))).toEqual({ k: 'nitro', on: true });
+    expect(toKeyEvent(key('keyup', 'ShiftLeft'))).toEqual({ k: 'nitro', on: false });
+    expect(toKeyEvent(key('keyup', 'Space'))).toBeNull();
+    const input = new KeyboardInput(() => RIGHT);
+    input.apply({ k: 'nitro', on: true });
+    expect(input.nextAction(RIGHT, false).nitro).toBe(true);
+    input.apply({ k: 'nitro', on: false });
+    expect(input.nextAction(RIGHT, true).nitro).toBe(false);
   });
 });
 

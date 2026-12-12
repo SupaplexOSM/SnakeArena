@@ -130,18 +130,18 @@ alone = all(not (mine & reg.around(*o.head)) for o in state.opponents)
 | `nitro_active`, `can_nitro`, `speed` | Nitro gerade an? / einschaltbar (≥ 1 Tick Ladung)? / Felder pro Tick (1 oder 2) |
 | `reach(turn, nitro=None)` | Felder, die der Kopf im nächsten Tick betritt (mit Nitro zwei) |
 | `burst_left` | noch ausstehende Schüsse einer Triple-Salve |
-| `effects` | `triple`, `shield`, `heavy` (Rest-Ticks), plus `has_shield` usw. |
+| `effects` | `triple`, `shield`, `heavy`, `rapid` (Rest-Ticks), plus `has_shield` usw. |
 | `segments` | alle eigenen Segmente |
 | `stats` | `shots`, `kills`, `heavy_kills`, `segments_destroyed`, `extras` |
 
 ## `Projectile` und `Extra`
 
 - `Projectile(id, owner, x, y, dir, heavy)`: fliegt 2 Felder pro Tick, noch **vor** der Bewegung der Schlangen.
-- `Extra(id, type, x, y, ttl)`: `type` ist `"triple"`, `"shield"` oder `"heavy"`; `ttl` = Ticks bis zum Verschwinden.
+- `Extra(id, type, x, y, ttl)`: `type` ist `"triple"`, `"shield"`, `"heavy"` oder `"rapid"` (Rapid Fire: Nachladezeit auf ein Drittel); `ttl` = Ticks bis zum Verschwinden.
 
 ## `GameInfo` (für `on_start`)
 
-`width`, `height`, `seed`, `my_id`, `players` (Liste mit `id`, `name`, `ai`), `config` (alle Spielparameter, z. B. `tickMs`, `wrap`, `extras`, `suddenDeath`), `timing` (in Ticks: `shootCooldown`, `triple`, `shield`, `heavy`, `extraLifetime`, `suddenDeathStart`, …) und `rules` (`projectileSpeed`, `tripleBurst`).
+`width`, `height`, `seed`, `my_id`, `players` (Liste mit `id`, `name`, `ai`), `config` (alle Spielparameter, z. B. `tickMs`, `wrap`, `extras`, `suddenDeath`), `timing` (in Ticks: `shootCooldown`, `rapidCooldown`, `triple`, `shield`, `heavy`, `rapid`, `extraLifetime`, `suddenDeathStart`, …) und `rules` (`projectileSpeed`, `tripleBurst`).
 
 ## Spielregeln, die für KIs wichtig sind
 

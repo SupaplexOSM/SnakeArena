@@ -109,8 +109,8 @@ export async function runTournament(opts: TournamentOptions): Promise<RunSummary
   const deadline = opts.minutes !== undefined ? startedAt + opts.minutes * 60_000 : Infinity;
   const maxGames = opts.maxGames ?? Infinity;
   const workers = Math.max(1, opts.workers ?? cpus().length);
-  const keepReplays = opts.keepReplays ?? 300;
-  const keepRecent = opts.keepRecent ?? 300;
+  const keepReplays = opts.keepReplays ?? 1000;
+  const keepRecent = opts.keepRecent ?? 1000;
   const config = { ...TOURNAMENT_CONFIG, ...opts.config };
   const minPlayers = opts.minPlayers ?? 2;
   const maxPlayers = opts.maxPlayers ?? 4;

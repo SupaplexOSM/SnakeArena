@@ -14,6 +14,7 @@ import { KeyboardInput, SOLO_KEYS, SPLIT_KEYS } from '../../game/input';
 import { recordLocalGame } from '../../stats/localStore';
 import { profileStatsId } from '../../stats/profiles';
 import { buildRecord, gameId } from '../../stats/record';
+import { ReplayRecorder } from '../../stats/replay';
 import { TickClock } from '../../game/tickClock';
 import { CAUSE_TEXT, GameView } from '../gameView';
 import type { Nav, Screen } from '../nav';
@@ -35,10 +36,10 @@ type Phase = 'loading' | 'countdown' | 'running' | 'paused' | 'over';
 export const COUNTDOWN_MS = 3000;
 
 export const PLAY_HELP =
-  'Pfeile/WASD lenken · Fahrtrichtung erneut: Nitro an/aus, Gegenrichtung: aus · Leertaste schießen · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · K eigene Schlange/Übersicht · F Übersicht · N Namen · M Ton';
+  'Pfeile/WASD lenken · Leertaste schießen · Umschalttaste halten: Nitro · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · K eigene Schlange/Übersicht · F Übersicht · N Namen · M Ton';
 
 export const SPLIT_HELP =
-  'Spieler 1: WASD lenken, linke Umschalttaste/Tab schießen · Spieler 2: Pfeile lenken, Ziffernblock 0/rechte Umschalttaste schießen · Fahrtrichtung erneut: Nitro · K Verfolgen/Übersicht · N Namen · M Ton';
+  'Spieler 1: WASD lenken, linke Umschalttaste schießen, Tab halten: Nitro · Spieler 2: Pfeile lenken, rechte Umschalttaste schießen, Enter halten: Nitro · K Verfolgen/Übersicht · N Namen · M Ton';
 
 export const SPECTATE_HELP =
   'Nur KIs · Maus: Ansicht ziehen/zoomen, Klick auf Kopf folgt · F Übersicht · N Namen · M Ton';
@@ -69,6 +70,8 @@ export function playScreen(opts: PlayOptions): Screen {
     const humansAlive = () => opts.humanIds.some((id) => state.snakes[id]!.alive);
     /** Ist das aktuelle Spiel schon in der Statistik? */
     let recorded = true;
+    /** Aufzeichnung fürs Replay in der Statistik. */
+    let recorder: ReplayRecorder | null = null;
     if (debug) {
       // Spielzustand für die Browser-Konsole
       Object.defineProperty(window, '__snakeArena', { configurable: true, get: () => state });
@@ -95,7 +98,9 @@ export function playScreen(opts: PlayOptions): Screen {
       });
       const snapshot = state;
       const time = new Date().toISOString();
-      void done.then((bots) => recordLocalGame(buildRecord(gameId(snapshot.seed), time, snapshot, bots, new Map(), humans)));
+      const id = gameId(snapshot.seed);
+      const replay = recorder?.build(id, time, snapshot) ?? null;
+      void done.then((bots) => recordLocalGame(buildRecord(id, time, snapshot, bots, new Map(), humans), replay));
     }
 
     async function newGame() {
@@ -103,8 +108,10 @@ export function playScreen(opts: PlayOptions): Screen {
       clock?.stop();
       finishAndRecord();
       state = createGame(opts.config, opts.players, randomSeed());
+      recorder = new ReplayRecorder(state.tick);
       inputs = opts.humanIds.map((id, i) => new KeyboardInput(() => state.snakes[id]!.dir, split ? SPLIT_KEYS[i] : SOLO_KEYS));
       phase = 'loading';
+      countdownLeft = null;
       humanDeadShown = false;
       deadReported = new Set();
       recorded = false;
@@ -154,6 +161,7 @@ export function playScreen(opts: PlayOptions): Screen {
         if (human >= 0) return inputs[human]!.nextAction(s.dir, s.nitroActive);
         return aiActions.get(s.id);
       });
+      recorder?.record(actions);
       const ev = step(state, actions);
       if (!ev.gameOver) driver?.request(state);
       flushIssues();
@@ -187,11 +195,29 @@ export function playScreen(opts: PlayOptions): Screen {
       ]);
     }
 
+    /** Restzeit des Countdowns, wenn während des Countdowns pausiert wurde. */
+    let countdownLeft: number | null = null;
+
+    /** Pause – auch während des Countdowns (der danach an derselben Stelle weiterläuft). */
     function setPaused(paused: boolean) {
-      if (phase === 'over' || phase === 'countdown' || phase === 'loading') return;
-      phase = paused ? 'paused' : 'running';
-      if (paused) clock?.stop();
-      else clock?.start();
+      if (phase === 'over' || phase === 'loading') return;
+      if (paused) {
+        if (phase === 'countdown') countdownLeft = Math.max(0, COUNTDOWN_MS - (performance.now() - phaseStart));
+        else if (phase !== 'running') return;
+        phase = 'paused';
+        clock?.stop();
+        inputs.forEach((input) => input.releaseNitro());
+      } else {
+        if (phase !== 'paused') return;
+        if (countdownLeft !== null) {
+          phase = 'countdown';
+          phaseStart = performance.now() - (COUNTDOWN_MS - countdownLeft);
+          countdownLeft = null;
+        } else {
+          phase = 'running';
+          clock?.start();
+        }
+      }
       view.setPause(paused, undefined, [
         { label: 'Menü', onClick: () => nav.go(menuScreen) },
         { label: 'Weiter', onClick: () => setPaused(false), primary: true },
@@ -219,24 +245,26 @@ export function playScreen(opts: PlayOptions): Screen {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
       if (phase === 'running' || phase === 'countdown') {
-        if (inputs.some((input) => input.handleKey(e))) {
+        // Nur lebende Menschen steuern – sonst bliebe z. B. Enter (Nitro von Spieler 2) für „neu“ blockiert
+        if (inputs.some((input, i) => state.snakes[opts.humanIds[i]!]!.alive && input.handleKey(e))) {
           e.preventDefault();
           return;
         }
       }
       // Tab ist im Splitscreen eine Schusstaste und darf auch sonst nicht den Fokus wandern lassen
       if (split && e.code === 'Tab' && phase !== 'over') e.preventDefault();
-      if (debug && humanId !== null && /^Digit[1-3]$/.test(e.code) && state.snakes[humanId]!.alive) {
+      if (debug && humanId !== null && /^Digit[1-9]$/.test(e.code) && Number(e.code.slice(5)) <= EXTRA_TYPES.length && state.snakes[humanId]!.alive) {
+        recorder = null; // Eingriff von außen: Replay wäre nicht mehr reproduzierbar
         applyExtra(state, state.snakes[humanId]!, EXTRA_TYPES[Number(e.code.slice(5)) - 1]!);
         return;
       }
       if (view.handleViewKey(e)) return;
       switch (e.code) {
         case 'KeyP':
-          setPaused(phase === 'running');
+          setPaused(phase === 'running' || phase === 'countdown');
           break;
         case 'Escape':
-          if (phase === 'running') setPaused(true);
+          if (phase === 'running' || phase === 'countdown') setPaused(true);
           else if (phase === 'paused' || phase === 'over' || phase === 'loading' || (!spectate && !humansAlive()))
             nav.go(menuScreen);
           break;
@@ -245,8 +273,13 @@ export function playScreen(opts: PlayOptions): Screen {
           break;
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (inputs.some((input) => input.handleKeyUp(e))) e.preventDefault();
+    };
+    // Fenster verliert den Fokus: keyup kommt dann nicht mehr an – Nitro loslassen
+    const onBlur = () => inputs.forEach((input) => input.releaseNitro());
     const onVisibility = () => {
-      if (document.hidden && phase === 'running') setPaused(true);
+      if (document.hidden && (phase === 'running' || phase === 'countdown')) setPaused(true);
     };
     const portrait = window.matchMedia('(orientation: portrait)');
     const onOrientation = () => {
@@ -255,6 +288,8 @@ export function playScreen(opts: PlayOptions): Screen {
 
     void newGame();
     window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVisibility);
     portrait.addEventListener('change', onOrientation);
 
@@ -265,6 +300,8 @@ export function playScreen(opts: PlayOptions): Screen {
       finishAndRecord();
       view.dispose();
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibility);
       portrait.removeEventListener('change', onOrientation);
     };

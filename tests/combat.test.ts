@@ -576,3 +576,41 @@ describe('Durchlässige Ränder', () => {
     expect(kindAt(g2, 29, 5)).toBe(CELL_EMPTY);
   });
 });
+
+describe('Rapid Fire', () => {
+  /** Zählt Schüsse bei Dauerfeuer über `ticks` Ticks. */
+  function shotsIn(g: GameState, ticks: number): number {
+    let shots = 0;
+    for (let t = 0; t < ticks; t++) shots += step(g, [shoot, go]).shots.filter((s) => s.owner === 0).length;
+    return shots;
+  }
+
+  it('verkürzt die Nachladezeit auf ein Drittel', () => {
+    const spawns: Spawn[] = [
+      { x: 2, y: 2, dir: DOWN },
+      { x: 25, y: 2, dir: DOWN },
+    ];
+    const normal = game(spawns, { height: 60 });
+    const rapid = game(spawns, { height: 60 });
+    applyExtra(rapid, rapid.snakes[0]!, 'rapid');
+    expect(rapid.timing.rapidCooldown).toBe(Math.max(1, Math.round(rapid.timing.shootCooldown / 3)));
+    const n = shotsIn(normal, 30);
+    const r = shotsIn(rapid, 30);
+    expect(r).toBeGreaterThanOrEqual(n * 2.5);
+    expect(rapid.snakes[0]!.stats.extras.rapid).toBe(1);
+  });
+
+  it('läuft ab und kürzt eine laufende Nachladezeit sofort', () => {
+    const g = game([
+      { x: 2, y: 2, dir: DOWN },
+      { x: 25, y: 2, dir: DOWN },
+    ], { height: 60 });
+    step(g, [shoot, go]);
+    expect(g.snakes[0]!.shootCooldown).toBe(g.timing.shootCooldown);
+    applyExtra(g, g.snakes[0]!, 'rapid');
+    expect(g.snakes[0]!.shootCooldown).toBe(g.timing.rapidCooldown);
+    const before = g.snakes[0]!.effects.rapid;
+    for (let t = 0; t < 5; t++) step(g, [go, go]);
+    expect(g.snakes[0]!.effects.rapid).toBe(before - 5);
+  });
+});

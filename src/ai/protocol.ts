@@ -25,7 +25,7 @@ export interface RawSnake {
   length: number;
   shoot_cooldown: number;
   burst_left: number;
-  effects: { triple: number; shield: number; heavy: number };
+  effects: { triple: number; shield: number; heavy: number; rapid: number };
   /** Nitro-Ladung in Ticks Fahrzeit. */
   nitro: number;
   nitro_active: boolean;

@@ -22,9 +22,15 @@ async function boot() {
     // Fallback-Schrift reicht notfalls.
   }
   // Audio darf erst nach einer Benutzeraktion starten; Buttons bekommen einen kurzen Klick-Ton.
+  // Verschiedene Browser werten unterschiedliche Ereignisse als Benutzeraktion – alle abdecken.
   const unlock = () => sfx.unlock();
-  window.addEventListener('pointerdown', unlock, { capture: true });
-  window.addEventListener('keydown', unlock, { capture: true });
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'click', 'keydown', 'keyup', 'touchend']) {
+    window.addEventListener(type, unlock, { capture: true, passive: true });
+  }
+  // Nach dem Zurückkehren in den Tab (z. B. iOS unterbricht Audio) wieder aufnehmen
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && sfx.audio()) unlock();
+  });
   document.addEventListener('click', (e) => {
     const t = e.target as HTMLElement | null;
     if (t?.closest('button')) sfx.blip();

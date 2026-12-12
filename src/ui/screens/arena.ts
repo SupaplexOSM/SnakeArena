@@ -1,9 +1,13 @@
 import { AiDriver } from '../../ai/driver';
-import { markTick } from '../../render/motion';
+import { markTick, settleMotion } from '../../render/motion';
 import { preloadPython } from '../../ai/pythonPool';
 import { displayNames, selectableAis, type AiDef } from '../../ai/registry';
 import {
+  ENGINE_VERSION,
   Rng,
+  restoreSnapshot,
+  takeSnapshot,
+  type Snapshot,
   TOURNAMENT_CONFIG,
   computeResults,
   createGame,
@@ -20,8 +24,9 @@ import { music, toggleAllAudio } from '../../audio/music';
 import { spawnEventEffects } from '../../render/fx';
 import { Renderer } from '../../render/renderer';
 import { loadGlobalData, loadReplayFile, recordLocalGame } from '../../stats/localStore';
+import { loadLocalReplay, localReplayIds } from '../../stats/replayStore';
 import { buildRecord, gameId } from '../../stats/record';
-import { openReplay } from '../../stats/replay';
+import { openReplay, ReplayRecorder, type OpenedReplay } from '../../stats/replay';
 import type { Replay, ReplayIndexEntry } from '../../stats/types';
 import { SNAKE_COLORS } from '../colors';
 import { formatTime, h } from '../dom';
@@ -50,15 +55,30 @@ interface Current {
   state: GameState;
   kind: 'replay' | 'live';
   label: string;
-  /** Replay: Aktionen pro Tick. */
-  actionsAt?: (t: number) => (Action | undefined)[];
+  /** Replay: Aktionen pro Tick, Beitritte/Austritte, Länge. */
+  opened?: OpenedReplay;
+  /** Das abgespielte Replay (für „Vorheriges Spiel“). */
+  replay?: Replay;
+  /** Live: Aufzeichnung fürs Replay. */
+  recorder?: ReplayRecorder;
+  /** Live: Spiel-ID (Statistik und Replay). */
+  id?: string;
   driver?: AiDriver;
+  /** Replay: Zwischenstände für das Zurückspulen (Tick -> Snapshot). */
+  keyframes?: Map<number, Snapshot>;
 }
+
+/** Abstand der Zwischenstände fürs Zurückspulen in Replays (in Ticks). */
+const KEYFRAME_EVERY = 100;
 
 export interface ArenaOptions {
   /** Dieses Replay zuerst zeigen (z. B. aus der Statistik). */
-  replayId?: string;
+  replay?: Replay;
+  /** Herkunft des Replays: Von dort aus wird weitergeblättert. */
+  source?: Mode;
 }
+
+
 
 /**
  * KI-Arena: endlose Folge von KI-Spielen zum Zuschauen.
@@ -68,8 +88,8 @@ export interface ArenaOptions {
 export function arenaScreen(opts: ArenaOptions = {}): Screen {
   return (root: HTMLElement, nav: Nav) => {
     const settings: ArenaSettings = load(SETTINGS_KEY, DEFAULTS);
-    // Ein bestimmtes Replay gibt es nur im globalen Modus.
-    if (opts.replayId) settings.mode = 'global';
+    // Aus der Statistik: in deren Bestand (global/lokal) weiterblättern
+    if (opts.source) settings.mode = opts.source;
     const persist = () => save(SETTINGS_KEY, settings);
 
     const canvas = h('canvas', { class: 'play-canvas' });
@@ -102,12 +122,15 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         settings.mode = m;
         persist();
         gameNo = 0;
+        browsing = false;
         localControls.classList.toggle('hidden', m !== 'local');
         void startNext(true);
       },
     );
     const speedSeg = seg<number>(
       [
+        [0.25, '¼×'],
+        [0.5, '½×'],
         [1, '1×'],
         [2, '2×'],
         [4, '4×'],
@@ -121,11 +144,28 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       },
     );
 
-    // Laufendes Spiel (oder Ergebnis-Pause) überspringen
+    // Vorheriges Spiel erneut ansehen, laufendes Spiel (oder Ergebnis-Pause) überspringen
+    const prevBtn = h(
+      'button',
+      { class: 'seg-btn', title: 'Älteres Spiel ansehen (alle gespeicherten Spiele nach Zeit)', disabled: true, onclick: () => showPrevious() },
+      '◀ Vorheriges',
+    );
     const nextBtn = h(
       'button',
-      { class: 'seg-btn', title: 'Zum nächsten Spiel springen', onclick: () => void startNext(true) },
-      'Nächstes Spiel ▶',
+      { class: 'seg-btn', title: 'Neueres Spiel ansehen bzw. zum nächsten Spiel springen', onclick: () => showNext(true) },
+      'Nächstes ▶',
+    );
+    // Pause und Einzelschritt (Tick für Tick)
+    const pauseBtn = h('button', { class: 'seg-btn', title: 'Pause / weiter (P oder Leertaste)', onclick: () => setPaused(!paused) }, '❚❚');
+    const backBtn = h(
+      'button',
+      { class: 'seg-btn', title: 'Einen Tick zurück (Komma-Taste, nur bei Replays); pausiert das Spiel', disabled: true, onclick: () => stepBack() },
+      '‹ Tick',
+    );
+    const stepBtn = h(
+      'button',
+      { class: 'seg-btn', title: 'Einen Tick weiter (Punkt-Taste); pausiert das Spiel', onclick: () => void stepOnce() },
+      'Tick ›',
     );
     // Nur sichtbar, wenn die Ansicht gezoomt, verschoben oder einer Schlange gefolgt ist
     const overviewBtn = h(
@@ -179,7 +219,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         h(
           'header',
           { class: 'hud arena-hud' },
-          h('div', { class: 'hud-stats' }, h('span', { class: 'hud-title' }, 'KI-Arena'), modeSeg, speedSeg, nextBtn, localControls),
+          h('div', { class: 'hud-stats' }, h('span', { class: 'hud-title' }, 'KI-Arena'), modeSeg, speedSeg, pauseBtn, backBtn, stepBtn, prevBtn, nextBtn, localControls),
           h(
             'div',
             { class: 'hud-stats' },
@@ -194,7 +234,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         h(
           'footer',
           { class: 'help' },
-          'Ziehen: verschieben · Mausrad/+/-: zoomen · Klick auf Kopf: folgen · Doppelklick/F: Übersicht · N Namen · M Ton · ESC Menü',
+          'Ziehen: verschieben · Mausrad/+/-: zoomen · Klick auf Kopf: folgen · Doppelklick/F: Übersicht · P/Leertaste: Pause · Komma/Punkt: Tick zurück/vor (Replays) · N Namen · M Ton · ESC Menü',
         ),
       ),
     );
@@ -213,7 +253,9 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
     let token = 0;
     let closed = false;
     let replayIndex: ReplayIndexEntry[] | null = null;
-    let pendingReplayId = opts.replayId ?? null;
+    /** Aus der Statistik gewähltes Replay: wird zuerst gezeigt. */
+    let pendingReplay: Replay | null = opts.replay ?? null;
+    let paused = false;
     const recentlyShown: string[] = [];
     let gameNo = 0;
     let nextTimer: ReturnType<typeof setTimeout> | undefined;
@@ -226,7 +268,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
 
     function restartClock() {
       clock?.stop();
-      if (!current || current.state.status !== 'running') return;
+      if (!current || current.state.status !== 'running' || paused) return;
       const cur = current;
       clock = new TickClock(
         cur.state.config.tickMs / settings.speed,
@@ -241,10 +283,19 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       if (cur !== current || cur.state.status !== 'running') return;
       const state = cur.state;
       let actions: (Action | undefined)[];
-      if (cur.kind === 'replay') actions = cur.actionsAt!(state.tick);
-      else {
+      if (cur.kind === 'replay') {
+        // Aufzeichnung zu Ende, ohne dass das Spiel vorbei war (abgebrochenes Spiel)
+        if (state.tick >= cur.opened!.ticks) {
+          void finishGame(cur, true);
+          return;
+        }
+        if (state.tick % KEYFRAME_EVERY === 0 && !cur.keyframes!.has(state.tick)) cur.keyframes!.set(state.tick, takeSnapshot(state));
+        cur.opened!.prepare(state);
+        actions = cur.opened!.actionsAt(state.tick);
+      } else {
         const ai = cur.driver!.actions(state);
         actions = state.snakes.map((s) => (s.alive ? ai.get(s.id) : undefined));
+        cur.recorder?.record(actions);
       }
       const ev = step(state, actions);
       markTick(state, state.config.tickMs / settings.speed);
@@ -259,24 +310,29 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       else cur.driver?.request(state);
     }
 
-    async function finishGame(cur: Current) {
+    async function finishGame(cur: Current, aborted = false) {
       clock?.stop();
       const results = computeResults(cur.state);
       if (cur.kind === 'live' && cur.driver) {
         const bots = await cur.driver.finish(cur.state);
         const time = new Date().toISOString();
-        recordLocalGame(buildRecord(gameId(cur.state.seed), time, cur.state, bots));
+        const id = cur.id ?? gameId(cur.state.seed);
+        const replay = cur.recorder?.build(id, time, cur.state) ?? null;
+        if (replay) cur.replay = replay;
+        recordLocalGame(buildRecord(id, time, cur.state, bots), replay);
       }
       if (cur !== current || closed) return;
+      remember(cur);
+      void updateNavButtons();
       resultsEl.replaceChildren(
         h(
           'div',
           { class: 'panel arena-results' },
-          h('h2', { class: 'panel-title' }, 'Ergebnis'),
+          h('h2', { class: 'panel-title' }, aborted ? 'Ergebnis (abgebrochen)' : 'Ergebnis'),
           h(
             'table',
             { class: 'results' },
-            h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'KI'), h('th', {}, 'Ticks'), h('th', {}, 'Sieg'))),
+            h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Name'), h('th', {}, 'Ticks'), h('th', {}, 'Sieg'))),
             h(
               'tbody',
               {},
@@ -296,11 +352,178 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         ),
       );
       resultsEl.classList.remove('hidden');
-      nextTimer = setTimeout(() => void startNext(false), RESULT_PAUSE_MS / Math.sqrt(settings.speed));
+      scheduleNext();
+    }
+
+    /** Nach der Ergebnis-Pause weiter (nicht, solange pausiert ist). */
+    function scheduleNext() {
+      clearTimeout(nextTimer);
+      if (paused) return;
+      nextTimer = setTimeout(() => showNext(false), RESULT_PAUSE_MS / Math.sqrt(settings.speed));
+    }
+
+    /** Live-Spiele dieser Sitzung als Replay (auch übersprungene, die nicht gespeichert werden). */
+    const sessionReplays = new Map<string, Replay>();
+    /**
+     * Man blättert gerade durch die gespeicherten Spiele: Dann geht es nach einem Spiel auch
+     * automatisch chronologisch weiter; nach dem neuesten wieder wie gewohnt.
+     */
+    let browsing = false;
+
+    /** Live-Spiel als Replay merken (einmal; auch unvollständig). */
+    function remember(cur: Current) {
+      if (cur.kind !== 'live' || !cur.recorder || cur.recorder.length === 0) return;
+      const id = cur.id ?? gameId(cur.state.seed);
+      if (sessionReplays.has(id)) return;
+      const replay = cur.replay ?? cur.recorder.build(id, new Date().toISOString(), cur.state);
+      if (replay) sessionReplays.set(id, replay);
+    }
+
+    interface TimelineEntry {
+      id: string;
+      load: () => Promise<Replay | null>;
+    }
+
+    /** Alle abspielbaren Spiele des aktuellen Modus, nach Zeit sortiert (IDs beginnen mit dem Zeitstempel). */
+    async function timeline(): Promise<TimelineEntry[]> {
+      const entries = new Map<string, TimelineEntry>();
+      if (settings.mode === 'global') {
+        await ensureIndex();
+        for (const r of replayIndex ?? []) entries.set(r.id, { id: r.id, load: () => loadReplayFile<Replay>(r.id) });
+      } else {
+        for (const id of await localReplayIds()) entries.set(id, { id, load: () => loadLocalReplay(id) });
+        for (const [id, r] of sessionReplays) entries.set(id, { id, load: async () => r });
+      }
+      return [...entries.values()].sort((a, b) => a.id.localeCompare(b.id));
+    }
+
+    const currentId = () => current?.replay?.id ?? current?.id ?? null;
+
+    /** Im Verlauf ein Spiel älter (-1) oder neuer (+1) als das aktuelle zeigen. `false`: keins mehr. */
+    async function browse(dir: -1 | 1): Promise<boolean> {
+      const my = ++browseToken;
+      const list = await timeline();
+      const id = currentId();
+      let idx = dir < 0 ? list.length - 1 : 0;
+      if (id !== null) {
+        idx = -1;
+        if (dir < 0) for (let i = list.length - 1; i >= 0; i--) if (list[i]!.id < id) { idx = i; break; }
+        if (dir > 0) idx = list.findIndex((e) => e.id > id);
+      }
+      // Nicht ladbare Spiele oder ältere Regel-Versionen überspringen
+      while (idx >= 0 && idx < list.length) {
+        const replay = await list[idx]!.load();
+        if (my !== browseToken || closed) return true;
+        if (replay && replay.engineVersion === ENGINE_VERSION) {
+          browsing = true;
+          void startNext(true, replay);
+          return true;
+        }
+        idx += dir;
+      }
+      return false;
+    }
+    let browseToken = 0;
+
+    /** Position im Verlauf anzeigen und „Vorheriges“ nur anbieten, wenn es ein älteres Spiel gibt. */
+    async function updateNavButtons() {
+      const cur = current;
+      const list = await timeline();
+      if (cur !== current || !cur) return;
+      const id = currentId();
+      prevBtn.disabled = !list.some((e) => id === null || e.id < id);
+      const pos = list.findIndex((e) => e.id === id);
+      infoEl.textContent = pos >= 0 ? `${cur.label} · ${pos + 1}/${list.length}` : cur.label;
+    }
+
+    function showPrevious() {
+      if (current) remember(current);
+      void browse(-1).then((ok) => {
+        if (!ok) prevBtn.disabled = true;
+      });
+    }
+
+    /** Weiter: beim Blättern das nächstneuere Spiel, sonst (oder nach dem neuesten) ein neues. */
+    function showNext(force: boolean) {
+      if (current) remember(current);
+      if (!browsing) {
+        void startNext(force);
+        return;
+      }
+      void browse(1).then((ok) => {
+        if (!ok) {
+          browsing = false;
+          void startNext(force);
+        }
+      });
+    }
+
+    function setPaused(on: boolean) {
+      paused = on;
+      pauseBtn.textContent = on ? '▶' : '❚❚';
+      pauseBtn.classList.toggle('active', on);
+      if (on) {
+        clock?.stop();
+        clearTimeout(nextTimer);
+      } else if (current?.state.status === 'over') scheduleNext();
+      else restartClock();
+    }
+
+    /**
+     * Einen Tick zurück (nur Replays): vom letzten Zwischenstand davor bis zum Ziel neu rechnen –
+     * die Regeln sind deterministisch, das Ergebnis ist also exakt der frühere Zustand.
+     */
+    function stepBack() {
+      const cur = current;
+      if (!cur || cur.kind !== 'replay') return;
+      if (!paused) setPaused(true);
+      if (cur.state.tick === 0) return;
+      const target = cur.state.tick - 1;
+      let from = -1;
+      for (const t of cur.keyframes!.keys()) if (t <= target && t > from) from = t;
+      const state = restoreSnapshot(cur.keyframes!.get(from)!);
+      while (state.tick < target) {
+        cur.opened!.prepare(state);
+        step(state, cur.opened!.actionsAt(state.tick));
+      }
+      cur.state = state;
+      clearTimeout(nextTimer);
+      resultsEl.classList.add('hidden');
+      renderer.particles.clear();
+      camera.setState(state);
+      markTick(state, state.config.tickMs);
+      renderPlayers();
+      updateStepButtons();
+    }
+
+    /** „‹ Tick“ gibt es bei allen Replays (auch während sie laufen); Live-Spiele lassen sich nicht zurückdrehen. */
+    function updateStepButtons() {
+      const replay = current?.kind === 'replay';
+      backBtn.disabled = !replay;
+      backBtn.title = replay
+        ? 'Einen Tick zurück (Komma-Taste); pausiert das Spiel'
+        : 'Nur bei Replays – Live-Spiele lassen sich nicht zurückdrehen (über „◀ Vorheriges“ als Replay ansehen)';
+    }
+
+    /** Genau einen Tick weiter (pausiert dabei). Wartet kurz auf die KIs, damit sie wie im Spiel ziehen. */
+    async function stepOnce() {
+      if (!paused) setPaused(true);
+      const cur = current;
+      if (!cur || cur.state.status !== 'running') return;
+      const started = performance.now();
+      while (cur.driver && !cur.driver.ready && performance.now() - started < 1000) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      if (cur === current && paused) {
+        doTick(cur);
+        // Neuen Zustand sofort zeigen statt hinzugleiten (wie beim Tick zurück)
+        settleMotion(cur.state);
+      }
+      updateStepButtons();
     }
 
     /** Startet das nächste Spiel im aktuellen Modus. `force`: laufendes Spiel abbrechen. */
-    async function startNext(force: boolean) {
+    async function startNext(force: boolean, replay?: Replay) {
       const my = ++token;
       clearTimeout(nextTimer);
       clock?.stop();
@@ -308,7 +531,13 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       resultsEl.classList.add('hidden');
       let next: Current | null = null;
       try {
-        next = settings.mode === 'global' ? await nextReplay() : await nextLive();
+        if (replay) next = replayCurrent(replay, settings.mode === 'global' ? 'Turnier-Replay' : 'Gespeichertes Spiel');
+        else if (pendingReplay) {
+          const r = pendingReplay;
+          pendingReplay = null;
+          browsing = true;
+          next = replayCurrent(r, 'Replay aus der Statistik');
+        } else next = settings.mode === 'global' ? await nextReplay() : await nextLive();
       } catch (err) {
         showMessage(`Fehler: ${err instanceof Error ? err.message : err}`);
         return;
@@ -325,41 +554,58 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       camera.setState(next.state);
       infoEl.textContent = next.label;
       renderPlayers();
+      void updateNavButtons();
+      updateStepButtons();
       next.driver?.request(next.state);
       restartClock();
+    }
+
+    /** Ein Replay als laufendes Spiel vorbereiten (wirft bei falscher Regel-Version nicht). */
+    function replayCurrent(replay: Replay, what: string): Current | null {
+      try {
+        const opened = openReplay(replay);
+        const date = new Date(replay.time).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+        return {
+          state: opened.state,
+          kind: 'replay',
+          opened,
+          replay,
+          label: `${what} · ${date}`,
+          keyframes: new Map([[0, takeSnapshot(opened.state)]]),
+        };
+      } catch (err) {
+        showMessage(err instanceof Error ? err.message : String(err));
+        return null;
+      }
+    }
+
+    /** Turnier-Index einmal laden. */
+    async function ensureIndex() {
+      if (replayIndex) return;
+      const data = await loadGlobalData();
+      replayIndex = data?.replays ?? [];
     }
 
     async function nextReplay(): Promise<Current | null> {
       if (!replayIndex) {
         showMessage('Lade Turnierdaten …');
-        const data = await loadGlobalData();
-        replayIndex = data?.replays ?? [];
+        await ensureIndex();
       }
-      if (replayIndex.length === 0) {
+      const index = replayIndex ?? [];
+      if (index.length === 0) {
         showMessage('Noch keine Turnierdaten vorhanden – wechsle zu „Lokal“ für Live-Spiele im Browser.');
         return null;
       }
       for (let attempt = 0; attempt < 6; attempt++) {
-        let entry: ReplayIndexEntry | undefined;
-        if (pendingReplayId) {
-          entry = replayIndex.find((r) => r.id === pendingReplayId);
-          pendingReplayId = null;
-        }
-        if (!entry) {
-          const fresh = replayIndex.filter((r) => !recentlyShown.includes(r.id));
-          entry = rng.pick(fresh.length ? fresh : replayIndex);
-        }
+        const fresh = index.filter((r) => !recentlyShown.includes(r.id));
+        const entry = rng.pick(fresh.length ? fresh : index);
         recentlyShown.push(entry.id);
-        if (recentlyShown.length > Math.min(50, replayIndex.length - 1)) recentlyShown.shift();
+        if (recentlyShown.length > Math.min(50, index.length - 1)) recentlyShown.shift();
         const replay = await loadReplayFile<Replay>(entry.id);
         if (!replay) continue;
-        try {
-          const { state, actionsAt } = openReplay(replay);
-          const date = new Date(replay.time).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-          return { state, kind: 'replay', actionsAt, label: `Turnier-Replay · ${date}` };
-        } catch {
-          continue; // alte Regel-Version
-        }
+        if (replay.engineVersion !== ENGINE_VERSION) continue; // alte Regel-Version
+        const cur = replayCurrent(replay, 'Turnier-Replay');
+        if (cur) return cur;
       }
       showMessage('Die vorhandenen Replays passen nicht zur aktuellen Spielversion – wechsle zu „Lokal“.');
       return null;
@@ -393,7 +639,14 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       const driver = await AiDriver.create(state, (t) => showMessage(t));
       for (const issue of driver.issues) console.warn(issue.message);
       driver.issues = [];
-      return { state, kind: 'live', driver, label: `Live im Browser · Spiel ${gameNo + 1}` };
+      return {
+        state,
+        kind: 'live',
+        driver,
+        recorder: new ReplayRecorder(state.tick),
+        id: gameId(state.seed),
+        label: `Live im Browser · Spiel ${gameNo + 1}`,
+      };
     }
 
     function renderPlayers() {
@@ -435,6 +688,18 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       switch (e.code) {
         case 'Escape':
           nav.go(menuScreen);
+          break;
+        case 'KeyP':
+        case 'Space':
+          e.preventDefault();
+          setPaused(!paused);
+          break;
+        case 'Period':
+        case 'NumpadDecimal':
+          void stepOnce();
+          break;
+        case 'Comma':
+          stepBack();
           break;
         case 'KeyF':
           camera.fit();

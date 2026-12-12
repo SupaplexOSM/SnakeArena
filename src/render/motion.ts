@@ -84,6 +84,14 @@ export function markTick(state: GameState, intervalMs: number): void {
   observe(state, performance.now(), intervalMs);
 }
 
+/**
+ * Aktuellen Tick sofort als abgeschlossen zeigen (kein Hingleiten), z. B. nach einem
+ * Einzelschritt. Der nächste normale Tick synchronisiert die Zeitachse neu.
+ */
+export function settleMotion(state: GameState): void {
+  observe(state, performance.now()).at = -1e9;
+}
+
 /** Anteil (0 … 1) der laufenden Tick-Dauer, der zum Zeitpunkt `now` vergangen ist. */
 function progress(t: Tracker, now: number): number {
   return Math.min(1, Math.max(0, (now - t.at) / Math.max(1, t.interval)));

@@ -25,10 +25,10 @@ export interface RenderOptions {
   /** Deckkraft des Spielfelds (z. B. gedimmt im Attract-Mode). */
   alpha?: number;
   /**
-   * Fokus-Effekt auf eine Schlange zu Spielbeginn (siehe `FOCUS_MS`). `showName`: Namen unter dem
-   * Kopf einblenden (sinnvoll, wenn die Namensschilder aus sind).
+   * Fokus-Effekt auf eine oder mehrere Schlangen zu Spielbeginn (siehe `FOCUS_MS`). `showName`:
+   * Namen unter dem Kopf einblenden (sinnvoll, wenn die Namensschilder aus sind).
    */
-  focus?: { id: number; elapsed: number; showName: boolean };
+  focus?: { ids: number[]; elapsed: number; showName: boolean };
   /**
    * Richtungspfeile vor allen Köpfen während des Countdowns (gleiche Zeitachse wie `focus`);
    * die Schlangen in `own` deutlich, alle anderen transparenter.
@@ -193,7 +193,10 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
     if (opts.startArrows) this.drawStartArrows(state, opts.startArrows, ox, oy, s);
-    if (opts.focus) this.drawFocus(state, opts.focus, ox, oy, s, W, H);
+    if (opts.focus) {
+      const { ids, ...rest } = opts.focus;
+      for (const id of ids) this.drawFocus(state, { id, ...rest }, ox, oy, s, W, H);
+    }
   }
 
   /**
@@ -645,7 +648,7 @@ export class Renderer {
     c.fillRect(Math.round(cx - core / 2), Math.round(cy - core / 2), Math.round(core), Math.round(core));
   }
 
-  /** Ablauf-Kreise um den Kopf (Schild, Heavy, Triple) und Schild-Schimmer. */
+  /** Ablauf-Kreise um den Kopf (Schild, Heavy, Triple, Rapid) und Schild-Schimmer. */
   private drawEffects(state: GameState, snake: SnakeState, m: HeadMotion, ox: number, oy: number, s: number, time: number): void {
     const c = this.sctx;
     const cx = ox + (m.x + 0.5) * s;
@@ -668,6 +671,7 @@ export class Renderer {
     if (fx.shield > 0) rings.push([fx.shield, t.shield, EXTRA_COLORS.shield]);
     if (fx.heavy > 0) rings.push([fx.heavy, t.heavy, EXTRA_COLORS.heavy]);
     if (fx.triple > 0) rings.push([fx.triple, t.triple, EXTRA_COLORS.triple]);
+    if (fx.rapid > 0) rings.push([fx.rapid, t.rapid, EXTRA_COLORS.rapid]);
     const lw = Math.max(1.5, s * 0.16);
     rings.forEach(([left, total, color], k) => {
       // In den letzten 2 Sekunden blinkt der Ring.
@@ -735,6 +739,14 @@ export function drawExtraIcon(c: CanvasRenderingContext2D, type: ExtraItem['type
       px8(3, 2, 2, 5, color);
       px8(3, 3, 1, 1, '#ffffff');
       px8(5, 1, 1, 1, '#ffe600');
+      break;
+    case 'rapid': // Blitz (schnelles Feuer)
+      px8(4, 1, 2, 1, color);
+      px8(3, 2, 2, 1, color);
+      px8(2, 3, 4, 1, '#ffffff');
+      px8(4, 4, 2, 1, color);
+      px8(3, 5, 2, 1, color);
+      px8(2, 6, 2, 1, color);
       break;
   }
 }

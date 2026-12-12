@@ -127,7 +127,8 @@ export function addGame(agg: AggregateFile, game: GameRecord): void {
     s.histogram[Math.round(p.winPercent / 10)]!++;
     if (p.deathCause) s.deathCauses[p.deathCause] = (s.deathCauses[p.deathCause] ?? 0) + 1;
     else s.survived++;
-    for (const t of EXTRA_TYPES) s.extras[t] += p.extras[t] ?? 0;
+    // ältere Daten kennen neuere Extras noch nicht
+    for (const t of EXTRA_TYPES) s.extras[t] = (s.extras[t] ?? 0) + (p.extras?.[t] ?? 0);
     s.shots += p.shots;
     s.kills += p.kills;
     s.heavyKills = (s.heavyKills ?? 0) + (p.heavyKills ?? 0);

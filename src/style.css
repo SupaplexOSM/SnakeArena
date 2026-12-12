@@ -617,6 +617,55 @@ input[type='checkbox']:focus-visible,
   font-size: 16px;
   text-shadow: 0 0 10px var(--yellow);
 }
+/* Countdown im oberen Bereich, damit Köpfe und Startrichtungen sichtbar bleiben.
+   Alle Texte liegen übereinander in derselben Zelle (alte fliegen weg, neue erscheinen). */
+.overlay.countdown {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  padding-top: 4vh;
+  /* nie bis zur Bildmitte (dort ist bei Verfolgung der eigene Kopf) */
+  font-size: clamp(36px, min(12vw, 20vh), 120px);
+}
+.countdown.small {
+  align-content: center;
+  padding-top: 0;
+}
+.countdown-text {
+  grid-area: 1 / 1;
+  display: block;
+}
+.countdown-text.pop {
+  animation: cd-pop 0.28s ease-out;
+}
+.countdown-text.fly {
+  animation: cd-fly 0.7s ease-in forwards;
+}
+@keyframes cd-pop {
+  from {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes cd-fly {
+  to {
+    transform: translateY(-140%) scale(0.75);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .countdown-text.pop,
+  .countdown-text.fly {
+    animation: none;
+  }
+  .countdown-text.fly {
+    display: none;
+  }
+}
 .issues {
   position: absolute;
   top: 12px;
@@ -1375,6 +1424,9 @@ input[type='checkbox']:focus-visible,
 .ranking-filter {
   margin-bottom: 12px;
 }
+.results small.abs {
+  color: var(--muted);
+}
 .human-mark {
   color: var(--yellow);
 }
@@ -1816,7 +1868,8 @@ html.touch body {
 }
 html.touch .play-screen:not(.two-humans) {
   --touch-col: clamp(64px, 12vw, 120px);
-  --touch-bottom: clamp(44px, 14vh, 72px);
+  /* Untere Leiste: so hoch wie die ▼-Buttons in den Seitenspalten (deren letzte Zeile) */
+  --touch-bottom: clamp(60px, 24vh, 120px);
   --touch-gap: 8px;
   display: grid;
   grid-template-columns:
@@ -1849,9 +1902,11 @@ html.touch .play-screen:not(.two-humans) .touch-bottom {
 }
 html.touch .play-screen:not(.two-humans) .touch-col {
   display: grid;
-  grid-template-rows: 1fr 1.2fr 1fr;
+  /* letzte Zeile deckt sich exakt mit der Innenhöhe der unteren Leiste */
+  grid-template-rows: 1fr 1.2fr calc(var(--touch-bottom) - 2 * var(--touch-gap));
   gap: var(--touch-gap);
   padding: var(--touch-gap);
+  padding-bottom: calc(var(--touch-gap) + env(safe-area-inset-bottom));
 }
 html.touch .play-screen:not(.two-humans) .touch-left {
   grid-area: left;
@@ -1893,7 +1948,7 @@ html.touch .play-screen:not(.two-humans) .touch-bottom {
   border-color: rgba(255, 230, 0, 0.7);
 }
 .touch-small {
-  flex: 0 0 var(--touch-bottom);
+  flex: 0 0 clamp(44px, 8vw, 72px);
   color: rgba(232, 226, 255, 0.5);
   border-color: rgba(138, 127, 181, 0.35);
   background: rgba(138, 127, 181, 0.06);
@@ -1905,6 +1960,18 @@ html.touch .play-screen:not(.two-humans) .touch-bottom {
   background: rgba(255, 43, 214, 0.07);
   color: rgba(255, 43, 214, 0.7);
   letter-spacing: 2px;
+}
+.touch-nitro {
+  flex: 1;
+  border-color: rgba(255, 230, 0, 0.35);
+  background: rgba(255, 230, 0, 0.06);
+  color: rgba(255, 230, 0, 0.7);
+  letter-spacing: 2px;
+}
+.touch-nitro.pressed {
+  background: rgba(255, 230, 0, 0.3);
+  color: var(--yellow);
+  border-color: rgba(255, 230, 0, 0.8);
 }
 .touch-shoot.pressed {
   background: rgba(255, 43, 214, 0.3);

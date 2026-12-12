@@ -2,12 +2,13 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Rng, step } from '../src/engine';
+import { Rng, createGame, findJoinSpawn, joinSnake, restoreSnapshot, retireSnake, stateHash, step, takeSnapshot, type PlayerInit } from '../src/engine';
 import { addGame, emptyAggregate, ranking, summarize, type AggregateFile } from '../src/stats/aggregate';
 import { emptyFilter, matchesFilter, winnersOf } from '../src/stats/gameFilter';
-import { decodeAction, encodeAction, openReplay } from '../src/stats/replay';
+import { decodeAction, encodeAction, openReplay, ReplayRecorder } from '../src/stats/replay';
 import type { GameRecord, PlayerRecord, Replay } from '../src/stats/types';
 import { pickPlayers, runTournament } from '../tools/lib/tournament';
+import { TrainingBot } from '../src/ai/builtin/trainingBot';
 
 function player(ai: string, rank: number, winPercent: number, survivedTicks: number, extra: Partial<PlayerRecord> = {}): PlayerRecord {
   return {
@@ -23,7 +24,7 @@ function player(ai: string, rank: number, winPercent: number, survivedTicks: num
     shots: 2,
     kills: 0,
     segmentsDestroyed: 1,
-    extras: { triple: 1, shield: 0, heavy: 0 },
+    extras: { triple: 1, shield: 0, heavy: 0, rapid: 0 },
     errors: 0,
     avgMs: 2,
     ...extra,
@@ -167,6 +168,76 @@ describe('Replays', () => {
     }
     expect(encodeAction(undefined)).toBe('-');
     expect(decodeAction('-')).toBeUndefined();
+  });
+});
+
+describe('Replay-Aufnahme', () => {
+  const pl = (name: string): PlayerInit => ({ name, color: '#fff', kind: 'human' });
+  it('spielt Spiele mit Austritt und Beitritt exakt nach', () => {
+    // Startpositionen aus Seed und Konfiguration (wie im echten Spiel; Replays speichern keine Spawns)
+    const live = createGame({ width: 120, height: 90, extras: 'frequent', spawnMode: 'pattern' }, [pl('A'), pl('B'), pl('C')], 42);
+    const rec = new ReplayRecorder(live.tick);
+    // Deterministische Bots, damit das Spiel lange genug läuft
+    const bots: TrainingBot[] = [];
+    for (let t = 0; t < 40 && live.status === 'running'; t++) {
+      const tick: { a: string; l?: number[]; j?: { p: PlayerInit; s: ReturnType<typeof findJoinSpawn> }[] } = { a: '' };
+      if (t === 10) {
+        retireSnake(live, 1);
+        tick.l = [1];
+      }
+      if (t === 20) {
+        const spawn = findJoinSpawn(live, 7);
+        joinSnake(live, pl('D'), spawn);
+        tick.j = [{ p: pl('D'), s: spawn }];
+      }
+      const actions = live.snakes.map((s) => (s.alive ? (bots[s.id] ??= new TrainingBot(s.id + 1)).act(live, s.id) : undefined));
+      tick.a = actions.map(encodeAction).join('');
+      rec.record(tick);
+      step(live, actions);
+    }
+    expect(live.tick).toBe(40);
+    const replay = rec.build('x', 't', live)!;
+    expect(replay.players).toHaveLength(3);
+    expect(replay.events?.map((e) => e.t)).toEqual([10, 20]);
+    const { state, actionsAt, prepare, ticks } = openReplay(replay);
+    for (let t = 0; t < ticks; t++) {
+      prepare(state);
+      step(state, actionsAt(t));
+    }
+    expect(state.snakes).toHaveLength(4);
+    expect(state.tick).toBe(live.tick);
+    expect(stateHash(state)).toBe(stateHash(live));
+  });
+
+  it('Zurückspulen über Zwischenstände ergibt exakt den früheren Zustand', () => {
+    const live = createGame({ width: 64, height: 48, extras: 'frequent' }, [pl('A'), pl('B')], 7);
+    const rec = new ReplayRecorder(0);
+    const bots = [new TrainingBot(1), new TrainingBot(2)];
+    const hashes: number[] = [stateHash(live)];
+    for (let t = 0; t < 60 && live.status === 'running'; t++) {
+      const actions = live.snakes.map((s) => (s.alive ? bots[s.id]!.act(live, s.id) : undefined));
+      rec.record(actions);
+      step(live, actions);
+      hashes.push(stateHash(live));
+    }
+    const o = openReplay(rec.build('x', 't', live)!);
+    const key = takeSnapshot(o.state);
+    for (let t = 0; t < 25; t++) {
+      o.prepare(o.state);
+      step(o.state, o.actionsAt(t));
+    }
+    // von Tick 0 aus neu bis Tick 24 rechnen
+    const back = restoreSnapshot(key);
+    while (back.tick < 24) {
+      o.prepare(back);
+      step(back, o.actionsAt(back.tick));
+    }
+    expect(stateHash(back)).toBe(hashes[24]);
+    expect(stateHash(o.state)).toBe(hashes[25]);
+  });
+
+  it('ist ungültig, wenn die Aufnahme nicht bei Tick 0 beginnt', () => {
+    expect(new ReplayRecorder(5).build('x', 't', createGame({}, [pl('A')], 1))).toBeNull();
   });
 });
 

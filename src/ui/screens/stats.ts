@@ -1,5 +1,5 @@
 import { findAi } from '../../ai/registry';
-import { EXTRA_TYPES, TOURNAMENT_CONFIG, type DeathCause } from '../../engine';
+import { ENGINE_VERSION, EXTRA_TYPES, TOURNAMENT_CONFIG, type DeathCause } from '../../engine';
 import { ranking, summarize, type AggregateFile, type AiStats, type RankingFilter } from '../../stats/aggregate';
 import {
   emptyFilter,
@@ -18,10 +18,12 @@ import {
   importLocalStats,
   loadGlobalData,
   loadLocalStats,
+  loadReplayFile,
   resetLocalStats,
   type GlobalData,
 } from '../../stats/localStore';
-import type { GameRecord } from '../../stats/types';
+import { loadLocalReplay, localReplayIds } from '../../stats/replayStore';
+import type { GameRecord, Replay } from '../../stats/types';
 import { barList, columnChart, divergingBarList, lineChart, statTile } from '../charts';
 import { formatTime, h } from '../dom';
 import { enableKeyNav, keepFocus, radioGroup } from '../keyNav';
@@ -42,7 +44,7 @@ const CAUSES: Record<DeathCause | 'survived', string> = {
   suddendeath: 'Sudden Death',
   left: 'Verlassen',
 };
-const EXTRA_NAMES: Record<string, string> = { triple: 'Triple', shield: 'Schild', heavy: 'Heavy' };
+const EXTRA_NAMES: Record<string, string> = { triple: 'Triple', shield: 'Schild', heavy: 'Heavy', rapid: 'Rapid Fire' };
 
 /** Anzeigename: aus der KI-Datei bzw. dem Profil, sonst der gespeicherte Name. */
 const aiName = (id: string, fallback: string) =>
@@ -147,6 +149,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         );
       } else {
         const local = loadLocalStats();
+        replayIds = await localReplayIds();
         agg = local.aggregate;
         recent = local.recent;
         footer = localTools();
@@ -227,6 +230,16 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         ),
         gamesEl,
       );
+    }
+
+    /** Replay laden (global vom Server, lokal aus dem Browser) und in der Arena abspielen. */
+    async function watch(id: string, btn: HTMLButtonElement) {
+      btn.disabled = true;
+      const replay = source === 'global' ? await loadReplayFile<Replay>(id) : await loadLocalReplay(id);
+      if (replay) nav.go(arenaScreen({ replay, source }));
+      else {
+        btn.textContent = 'Nicht verfügbar';
+      }
     }
 
     /** „Letzte Spiele“ mit Filtern (Teilnehmer, Sieger, Ereignis, Spielerzahl). */
@@ -351,7 +364,9 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
           errors.length
             ? h('span', { class: 'game-error', title: errors.map((p) => `${p.name}: ${p.lastError}`).join('\n') }, 'Fehler')
             : null,
-          replayIds.has(g.id) ? h('button', { class: 'seg-btn', onclick: () => nav.go(arenaScreen({ replayId: g.id })) }, 'Ansehen') : null,
+          replayIds.has(g.id) && g.engineVersion === ENGINE_VERSION
+            ? h('button', { class: 'seg-btn', onclick: (e: MouseEvent) => void watch(g.id, e.currentTarget as HTMLButtonElement) }, 'Ansehen')
+            : null,
         );
       });
 
@@ -428,8 +443,12 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
                 h('span', { class: 'bar-track small' }, h('i', { class: 'bar-fill', style: { width: `${m.avgWinPercent}%` } })),
                 pct(m.avgWinPercent, 1),
               ),
-              h('td', {}, pct(m.winRate * 100)),
-              h('td', {}, pct(m.avgSurvivedFraction * 100)),
+              h('td', { title: `${s.wins.toLocaleString('de-DE')} Siege in ${s.games.toLocaleString('de-DE')} Spielen` }, pct(m.winRate * 100)),
+              h(
+                'td',
+                { title: `Ø ${formatTime(m.avgSurvivedTicks * (TOURNAMENT_CONFIG.tickMs ?? 85))} min (${Math.round(m.avgSurvivedTicks)} Ticks) überlebt` },
+                pct(m.avgSurvivedFraction * 100),
+              ),
             );
           }),
         ),
@@ -524,13 +543,25 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
       );
 
       // Pro-Spiel-Kennzahlen im Vergleich zum Durchschnitt aller KIs (jede KI zählt gleich)
-      const metrics: { label: string; get: (a: AiStats) => number; digits: number; lowerIsBetter?: boolean }[] = [
+      const metrics: {
+        label: string;
+        get: (a: AiStats) => number;
+        digits: number;
+        lowerIsBetter?: boolean;
+        /** Anzeige des Gesamtwerts (Standard: ganze Zahl). */
+        total?: (sum: number) => string;
+      }[] = [
         { label: 'Schüsse', get: (a) => a.shots / a.games, digits: 1 },
         { label: 'Zerstörte Segmente', get: (a) => a.segmentsDestroyed / a.games, digits: 1 },
         { label: 'Kills', get: (a) => a.kills / a.games, digits: 2 },
         { label: 'Heavy-Shot-Kills', get: (a) => (a.heavyKills ?? 0) / a.games, digits: 3 },
         { label: 'Nitro-Einsätze', get: (a) => (a.nitroUses ?? 0) / a.games, digits: 2 },
-        { label: 'Nitro-Zeit', get: (a) => (a.nitroTicks ?? 0) / a.games, digits: 1 },
+        {
+          label: 'Nitro-Zeit',
+          get: (a) => (a.nitroTicks ?? 0) / a.games,
+          digits: 1,
+          total: (sum) => `${Math.round(sum).toLocaleString('de-DE')} Ticks (≈ ${formatTime(sum * tickMs)} min)`,
+        },
         ...(isHumanId(s.id)
           ? []
           : [
@@ -548,7 +579,16 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         metrics.map((mt) => {
           const value = mt.get(s);
           const mean = pool.reduce((sum, a) => sum + mt.get(a), 0) / Math.max(1, pool.length);
-          return { label: mt.label, value, mean, display: fmt(value, mt.digits), meanDisplay: fmt(mean, mt.digits), lowerIsBetter: mt.lowerIsBetter };
+          const sum = value * s.games;
+          return {
+            label: mt.label,
+            value,
+            mean,
+            display: fmt(value, mt.digits),
+            meanDisplay: fmt(mean, mt.digits),
+            lowerIsBetter: mt.lowerIsBetter,
+            totalDisplay: `${mt.total ? mt.total(sum) : Math.round(sum).toLocaleString('de-DE')} in ${s.games.toLocaleString('de-DE')} Spielen`,
+          };
         }),
         'Pro Spiel im Vergleich',
       );
@@ -572,9 +612,18 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
                     {},
                     h('td', {}, aiName(id, agg.ais[id]?.name ?? id)),
                     h('td', {}, v.games),
-                    h('td', {}, pct((v.ahead / v.games) * 100)),
-                    h('td', {}, pct((v.behind / v.games) * 100)),
-                    h('td', {}, pct((v.tied / v.games) * 100)),
+                    ...[
+                      [v.ahead, 'besser'],
+                      [v.behind, 'schlechter'],
+                      [v.tied, 'gleich'],
+                    ].map(([n, what]) =>
+                      h(
+                        'td',
+                        { title: `${n} von ${v.games} Spielen ${what} platziert` },
+                        pct(((n as number) / v.games) * 100),
+                        h('small', { class: 'abs' }, ` (${n})`),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -601,7 +650,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         : h(
         'p',
         { class: 'stats-note' },
-        `Ø Rechenzeit ${fmt(m.avgMs, 2)} ms/Zug · ${(s.timeouts ?? 0).toLocaleString('de-DE')} Timeouts insgesamt (${fmt(m.timeoutsPerGame, 2)} pro Spiel) · ${s.errors.toLocaleString('de-DE')} Fehler insgesamt (${fmt(m.errorsPerGame, 2)} pro Spiel) · ${versions} Version${versions === 1 ? '' : 'en'}` +
+        `Rechenzeit Ø ${fmt(m.avgMs, 2)} ms/Zug · ${(s.timeouts ?? 0).toLocaleString('de-DE')} Timeouts insgesamt (${fmt(m.timeoutsPerGame, 2)} pro Spiel) · ${s.errors.toLocaleString('de-DE')} Fehler insgesamt (${fmt(m.errorsPerGame, 2)} pro Spiel) · ${versions} Version${versions === 1 ? '' : 'en'}` +
           (def?.author ? ` · Autor: ${def.author}` : ''),
           );
 

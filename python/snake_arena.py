@@ -177,6 +177,8 @@ class Effects:
     triple: int = 0
     shield: int = 0
     heavy: int = 0
+    #: Rapid Fire: Nachladezeit auf ein Drittel (``timing["rapidCooldown"]``).
+    rapid: int = 0
 
     @property
     def has_triple(self) -> bool:
@@ -189,6 +191,10 @@ class Effects:
     @property
     def has_heavy(self) -> bool:
         return self.heavy > 0
+
+    @property
+    def has_rapid(self) -> bool:
+        return self.rapid > 0
 
 
 @dataclass(frozen=True)
@@ -208,7 +214,7 @@ class Projectile:
 @dataclass(frozen=True)
 class Extra:
     id: int
-    type: str  # "triple" | "shield" | "heavy"
+    type: str  # "triple" | "shield" | "heavy" | "rapid"
     x: int
     y: int
     ttl: int  # Ticks bis zum Verschwinden
@@ -246,7 +252,7 @@ class Snake:
         self.shoot_cooldown: int = raw["shoot_cooldown"]
         self.burst_left: int = raw.get("burst_left", 0)
         fx = raw["effects"]
-        self.effects = Effects(fx.get("triple", 0), fx.get("shield", 0), fx.get("heavy", 0))
+        self.effects = Effects(fx.get("triple", 0), fx.get("shield", 0), fx.get("heavy", 0), fx.get("rapid", 0))
         #: Nitro-Ladung in Ticks Fahrzeit (0 … ``nitro_max``, mit Nachkommastellen).
         self.nitro: float = raw.get("nitro", 0.0)
         self.nitro_active: bool = raw.get("nitro_active", False)

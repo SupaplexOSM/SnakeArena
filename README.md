@@ -10,7 +10,7 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 
 - **Lokales Spiel:** du gegen KIs – oder zu zweit im Splitscreen am selben Rechner, auf Wunsch mit KIs. Spielfeldgröße, Spielerzahl, Extras, Nitro, Sudden Death, durchlässige Ränder u. v. m. sind im Setup einstellbar.
 - **Multiplayer:** online mit anderen, direkt zwischen den Browsern per WebRTC. Freie Plätze lassen sich mit KIs füllen.
-- **KI-Arena:** Python-KIs spielen gegeneinander – entweder als Wiedergabe der globalen Turniere oder live im Browser berechnet.
+- **KI-Arena:** Python-KIs spielen gegeneinander – entweder als Wiedergabe der globalen Turniere oder live im Browser berechnet. Tempo von ¼× bis 8×, Pause, Einzelschritte (Punkt; bei Replays mit Komma auch zurück) und „◀ Vorheriges / Nächstes ▶“ zum chronologischen Blättern durch alle gespeicherten Spiele (global: alle Turnier-Replays, lokal: alle im Browser gespeicherten Spiele). Jedes Spiel aus der Statistik lässt sich hier als Replay ansehen – auch lokale Spiele mit Menschen.
 - **Statistik:** Ranglisten und Detailauswertungen pro KI bzw. Spieler, mit Replays der letzten Spiele.
 
 ## Spielregeln in Kürze
@@ -19,6 +19,7 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 - **Nitro** verdoppelt kurz die Geschwindigkeit; der Speicher lädt sich langsam wieder auf.
 - **Extras** liegen eine Weile auf dem Feld:
   - *Triple Shot* – jeder Schuss wird zur Salve aus drei Projektilen.
+  - *Rapid Fire* – die Kanone lädt dreimal so schnell nach (kombinierbar mit Triple und Heavy).
   - *Schild* – durch Spuren hindurchfahren und sie dabei zerstören (Arena-Wände bleiben tödlich).
   - *Heavy Shot* – stärkere Projektile, die in einem 3x3-Bereich explodieren und dabei auch Nachbarfelder und sogar Gegner wegsprengen. Nur ein Schild schützt.
 - **Sudden Death** (optional) schließt die Arena ab einer einstellbaren Zeit Ring für Ring.
@@ -28,17 +29,17 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 | Taste | Aktion |
 |---|---|
 | Pfeiltasten / WASD | Lenken (absolute Richtung, keine 180°-Wende) |
-| Taste der aktuellen Fahrtrichtung | Nitro an/aus |
-| Taste der Gegenrichtung | Nitro aus |
 | Leertaste | Schießen |
+| Umschalttaste (halten) | Nitro, solange gedrückt (und Ladung da ist) |
 | Maus | Ansicht ziehen und zoomen; Klick auf einen Kopf folgt dieser Schlange |
-| K / F | eigener Schlange folgen / ganzes Feld zeigen |
+| K | eigener Schlange folgen / zurück zum ganzen Feld |
+| F / Doppelklick | ganzes Feld zeigen |
 | N · G · C · M | Namen · Glow · CRT-Filter · Ton an/aus |
-| P / ESC | Pause / Menü |
+| P / ESC | Pause / Menü (auch während des Countdowns) |
 
-**Splitscreen:** Spieler 1 lenkt mit WASD und schießt mit der linken Umschalttaste (oder Tab, `<`), Spieler 2 lenkt mit den Pfeiltasten und schießt mit Ziffernblock 0 (oder Ziffernblock-Enter, rechte Umschalttaste).
+**Splitscreen:** Schuss und Nitro liegen je Spieler direkt nebeneinander. Spieler 1 lenkt mit WASD, schießt mit der linken Umschalttaste (oder `<`) und hält Tab für Nitro. Spieler 2 lenkt mit den Pfeiltasten, schießt mit der rechten Umschalttaste (oder Ziffernblock 0) und hält Enter (oder Ziffernblock-Enter/-Komma) für Nitro.
 
-**Touch:** Auf Smartphones und Tablets erscheinen Bildschirm-Buttons zum Lenken, Schießen, für Pause und Kamera. Gespielt wird im Querformat.
+**Touch:** Auf Smartphones und Tablets erscheinen Bildschirm-Buttons zum Lenken, für Pause und Kamera; unten liegt in der Mitte Nitro (halten), links und rechts davon je ein Schuss-Knopf – geschossen wird mit der Hand, die gerade nicht lenkt. Gespielt wird im Querformat.
 
 Die Menüs lassen sich vollständig per Tastatur bedienen.
 

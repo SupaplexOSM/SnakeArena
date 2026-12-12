@@ -161,7 +161,7 @@ export function step(state: GameState, actions: ReadonlyArray<Action | undefined
       s.burstLeft--;
     } else if (wantsShot && s.shootCooldown === 0) {
       fire(state, s, ev);
-      s.shootCooldown = state.timing.shootCooldown;
+      s.shootCooldown = s.effects.rapid > 0 ? state.timing.rapidCooldown : state.timing.shootCooldown;
       if (s.effects.triple > 0) s.burstLeft = RULES.tripleBurst - 1;
     }
   }
@@ -190,6 +190,7 @@ export function step(state: GameState, actions: ReadonlyArray<Action | undefined
     if (s.effects.triple > 0) s.effects.triple--;
     if (s.effects.shield > 0) s.effects.shield--;
     if (s.effects.heavy > 0) s.effects.heavy--;
+    if (s.effects.rapid > 0) s.effects.rapid--;
     if (s.nitroActive) {
       s.nitro = Math.max(0, s.nitro - 1);
       s.stats.nitroTicks++;
@@ -249,6 +250,11 @@ export function applyExtra(state: GameState, s: SnakeState, type: ExtraType): vo
       break;
     case 'heavy':
       s.effects.heavy += state.timing.heavy;
+      break;
+    case 'rapid':
+      s.effects.rapid += state.timing.rapid;
+      // Laufende Nachladezeit sofort auf das kürzere Maß kürzen
+      s.shootCooldown = Math.min(s.shootCooldown, state.timing.rapidCooldown);
       break;
   }
 }

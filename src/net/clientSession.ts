@@ -29,6 +29,8 @@ export class ClientSession extends Emitter<SessionEvents> {
   readonly role = 'client' as const;
   lobby: LobbyState | null = null;
   state: GameState | null = null;
+  /** Zuletzt angewendeter Tick (Aktionen, Beitritte, Austritte) – für Replays. */
+  lastTick: TickMsg | null = null;
   mySnakeId: number | null = null;
   /** Anzahl erkannter Abweichungen (für Tests und Diagnose) */
   resyncs = 0;
@@ -143,6 +145,7 @@ export class ClientSession extends Emitter<SessionEvents> {
     for (const j of msg.j ?? []) joinSnake(state, j.p, j.s);
     const actions = state.snakes.map((_, i) => decodeAction(msg.a[i] ?? '-'));
     const ev = step(state, actions);
+    this.lastTick = msg;
     this.emit('tick', ev);
     if (msg.h !== undefined && stateHash(state) !== msg.h) {
       this.requestResync();

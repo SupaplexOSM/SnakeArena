@@ -61,8 +61,19 @@ export interface GameRecord {
 }
 
 /**
+ * Beitritte und Austritte vor einem Tick (Mehrspieler). `t` = Tick vor dem Schritt.
+ * Beigetretene Schlangen bekommen die nächste freie ID.
+ */
+export interface ReplayEvent {
+  t: number;
+  leave?: number[];
+  join?: { p: { name: string; color: string; ai: string }; s: { x: number; y: number; dir: number } }[];
+}
+
+/**
  * Aufgezeichnetes Spiel zum Abspielen. `actions` enthält pro Tick und Schlange ein Zeichen
- * (siehe `encodeAction` in replay.ts), `'-'` = ausgeschieden.
+ * (siehe `encodeAction` in replay.ts), `'-'` = ausgeschieden. Mit `events` kann sich die Zahl der
+ * Schlangen ändern; jeder Tick hat dann so viele Zeichen, wie es in diesem Tick Schlangen gibt.
  */
 export interface Replay {
   id: string;
@@ -73,6 +84,7 @@ export interface Replay {
   config: GameConfig;
   players: { ai: string; name: string; color: string }[];
   actions: string;
+  events?: ReplayEvent[];
 }
 
 export interface ReplayIndexEntry {

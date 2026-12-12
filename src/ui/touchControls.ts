@@ -4,8 +4,8 @@ import { h } from './dom';
  * Touch-Steuerung für Smartphones und Tablets (immer im Querformat).
  *
  * Die Buttons lösen dieselben Tastatur-Events aus wie eine echte Tastatur (Pfeile, Leertaste,
- * ESC, K). Damit gelten Nitro (Fahrtrichtung erneut: an/aus, Gegenrichtung: aus), Pause und
- * Mehrspieler ohne eigene Logik genauso wie am Rechner.
+ * Umschalttaste für Nitro, ESC, K). Damit gelten Nitro (halten), Pause und Mehrspieler ohne
+ * eigene Logik genauso wie am Rechner.
  */
 
 const TOUCH_CLASS = 'touch';
@@ -57,10 +57,9 @@ export function requestGameFullscreen(): void {
   }
 }
 
-/** Löst einen Tastendruck aus, als käme er von der Tastatur. */
-function pressKey(code: string, key: string): void {
-  window.dispatchEvent(new KeyboardEvent('keydown', { code, key, bubbles: true, cancelable: true }));
-  window.dispatchEvent(new KeyboardEvent('keyup', { code, key, bubbles: true, cancelable: true }));
+/** Löst ein Tastatur-Event aus, als käme es von der Tastatur. */
+function sendKey(type: 'keydown' | 'keyup', code: string, key: string): void {
+  window.dispatchEvent(new KeyboardEvent(type, { code, key, bubbles: true, cancelable: true }));
 }
 
 const ARROW_PATH: Record<string, string> = {
@@ -81,14 +80,28 @@ function arrowIcon(code: string): SVGSVGElement {
   return svg;
 }
 
-/** Ein Touch-Button: reagiert sofort beim Berühren (nicht erst beim Loslassen). */
-function touchButton(cls: string, label: string, code: string, key: string, content: Node | string): HTMLElement {
+/**
+ * Ein Touch-Button: reagiert sofort beim Berühren (nicht erst beim Loslassen). `hold`: Die Taste
+ * bleibt gedrückt, solange der Finger auf dem Button liegt (für Nitro).
+ */
+function touchButton(cls: string, label: string, code: string, key: string, content: Node | string, hold = false): HTMLElement {
   const el = h('div', { class: `touch-btn ${cls}`, role: 'button', 'aria-label': label }, content);
-  const release = () => el.classList.remove('pressed');
+  let down = false;
+  const release = () => {
+    el.classList.remove('pressed');
+    if (hold && down) sendKey('keyup', code, key);
+    down = false;
+  };
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     el.classList.add('pressed');
-    pressKey(code, key);
+    if (down) return;
+    down = true;
+    sendKey('keydown', code, key);
+    if (!hold) {
+      sendKey('keyup', code, key);
+      down = false;
+    }
   });
   el.addEventListener('pointerup', release);
   el.addEventListener('pointercancel', release);
@@ -101,8 +114,9 @@ const arrow = (code: string, label: string, side: string) =>
   touchButton(`touch-dir ${side}`, label, code, code, arrowIcon(code));
 
 /**
- * Bedienfelder: links ▲ ◀ ▼, rechts ▲ ▶ ▼, unten eine breite Schusstaste zwischen Pause und
- * Kamera. Die Elemente werden direkt in den Spielbildschirm gehängt und nur im Touch-Modus gezeigt.
+ * Bedienfelder: links ▲ ◀ ▼, rechts ▲ ▶ ▼, unten zwischen Pause und Kamera gedrittelt:
+ * Schuss | Nitro (halten) | Schuss – so kann jeweils die Hand schießen, die gerade nicht lenkt.
+ * Alles so hoch wie die ▼-Buttons daneben. Die Elemente werden direkt in den Spielbildschirm gehängt und nur im Touch-Modus gezeigt.
  */
 export function createTouchControls(): HTMLElement[] {
   const left = h(
@@ -123,7 +137,9 @@ export function createTouchControls(): HTMLElement[] {
     'div',
     { class: 'touch-bottom' },
     touchButton('touch-small', 'Pause / Menü', 'Escape', 'Escape', 'II'),
-    touchButton('touch-shoot', 'Schießen', 'Space', ' ', 'Schuss'),
+    touchButton('touch-shoot', 'Schießen (links)', 'Space', ' ', 'Schuss'),
+    touchButton('touch-nitro', 'Nitro (halten)', 'ShiftLeft', 'Shift', 'Nitro', true),
+    touchButton('touch-shoot', 'Schießen (rechts)', 'Space', ' ', 'Schuss'),
     touchButton('touch-small', 'Kamera: eigene Schlange / Übersicht', 'KeyK', 'k', 'Cam'),
   );
   return [left, right, bottom];

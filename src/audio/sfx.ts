@@ -25,9 +25,21 @@ class Sfx {
       this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = this.noiseBuffer.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      // Sobald der Browser den Ton tatsächlich freigibt (evtl. erst bei einer späteren Aktion),
+      // die Musik neu ansetzen – vorher geplante Noten wären sonst verloren.
+      this.ctx.addEventListener('statechange', () => {
+        if (this.ctx?.state === 'running') this.onUnlock?.();
+      });
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    // Manche Browser zählen nur bestimmte Ereignisse als Benutzeraktion (Firefox z. B. eher
+    // keyup/click, Safari touchend): daher bei jeder Aktion erneut versuchen.
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
     this.onUnlock?.();
+  }
+
+  /** Ist der Ton freigegeben? */
+  get unlocked(): boolean {
+    return this.ctx?.state === 'running';
   }
 
   /** Wird nach dem Entsperren aufgerufen (Musik kann dann starten). */

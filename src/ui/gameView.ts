@@ -13,6 +13,9 @@ import { enableKeyNav } from './keyNav';
 import { getPrefs, setPrefs } from './storage';
 import { createTouchControls, requestGameFullscreen, touchUiActive } from './touchControls';
 
+/** Dauer des Wegfliegens einer Countdown-Zahl (passt zur CSS-Animation `cd-fly`). */
+const COUNTDOWN_FLY_MS = 700;
+
 export const CAUSE_TEXT: Record<DeathCause, string> = {
   wall: 'Wand',
   trail: 'Spur',
@@ -67,6 +70,7 @@ class PlayerHud {
       if (fx.shield > 0) parts.push([EXTRA_COLORS.shield, `${EXTRA_LABELS.shield} ${secs(fx.shield)}`]);
       if (fx.heavy > 0) parts.push([EXTRA_COLORS.heavy, `${EXTRA_LABELS.heavy} ${secs(fx.heavy)}`]);
       if (fx.triple > 0) parts.push([EXTRA_COLORS.triple, `${EXTRA_LABELS.triple} ${secs(fx.triple)}`]);
+      if (fx.rapid > 0) parts.push([EXTRA_COLORS.rapid, `${EXTRA_LABELS.rapid} ${secs(fx.rapid)}`]);
     }
     const key = parts.map((p) => p[1]).join('|');
     if (key !== this.lastEffects) {
@@ -203,17 +207,17 @@ export class GameView {
         name.style.color = s.color;
       }
     });
-    // Fokus-Effekt zu Spielbeginn: auf die eigene Schlange, im Splitscreen je Hälfte auf eine.
-    // Zwei Menschen in einer gemeinsamen Ansicht bekommen keinen (wäre verwirrend).
+    // Fokus-Effekt zu Spielbeginn: auf die eigene Schlange, im Splitscreen je Hälfte auf eine,
+    // zu zweit in einer gemeinsamen Ansicht auf beide (jeweils in der Farbe ihrer Schlange).
     this.focusStart = null;
     this.focusTargets =
       humanId === null
         ? []
         : this.splitActive
-          ? [humanId, secondId!]
+          ? [[humanId], [secondId!]]
           : secondId === null
-            ? [humanId]
-            : [];
+            ? [[humanId]]
+            : [[humanId, secondId]];
     // Deutliche Richtungspfeile für alle Menschen am Gerät – auch zu zweit ohne Splitscreen
     this.ownIds = [humanId, secondId].filter((id): id is number => id !== null);
     this.hideResults();
@@ -287,8 +291,12 @@ export class GameView {
   }
 
   private lastCountdown: string | null = null;
-  /** Fokus-Effekt je Ansicht (0 = links/einzige, 1 = rechte Hälfte): ID der Schlange. */
-  private focusTargets: (number | undefined)[] = [];
+  private lastCountdownSmall = false;
+  /** Aktuell angezeigter Countdown-Text (ältere fliegen gerade weg). */
+  private countdownSpan: HTMLElement | null = null;
+  private countdownHideTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Fokus-Effekt je Ansicht (0 = links/einzige, 1 = rechte Hälfte): IDs der Schlangen. */
+  private focusTargets: number[][] = [];
   /** Schlangen der Menschen an diesem Gerät: Ihr Richtungspfeil vor dem Start ist deutlicher. */
   private ownIds: number[] = [];
   /** Startzeit des Fokus-Effekts; `null` = noch nicht gestartet. */
@@ -309,10 +317,32 @@ export class GameView {
       if (text === 'GO!') sfx.countdown(true);
       else if (text !== null && /^\d$/.test(text)) sfx.countdown(false);
     }
+    const changed = text !== this.lastCountdown || small !== this.lastCountdownSmall;
+    const wasSmall = this.lastCountdownSmall;
     this.lastCountdown = text;
-    this.countdownEl.classList.toggle('hidden', text === null);
+    this.lastCountdownSmall = small;
+    if (!changed) return;
+    clearTimeout(this.countdownHideTimer);
+    // Bisherige Zahl fliegt nach oben weg und blendet aus (Ladehinweise verschwinden sofort)
+    const old = this.countdownSpan;
+    if (old) {
+      if (wasSmall || small) old.remove();
+      else {
+        old.classList.remove('pop');
+        old.classList.add('fly');
+        setTimeout(() => old.remove(), COUNTDOWN_FLY_MS);
+      }
+    }
+    this.countdownSpan = null;
+    if (text === null) {
+      this.countdownHideTimer = setTimeout(() => this.countdownEl.classList.add('hidden'), old && !wasSmall ? COUNTDOWN_FLY_MS : 0);
+      return;
+    }
+    this.countdownEl.classList.remove('hidden');
     this.countdownEl.classList.toggle('small', small);
-    if (text !== null) this.countdownEl.textContent = text;
+    const span = h('span', { class: `countdown-text${small ? '' : ' pop'}` }, text);
+    this.countdownEl.append(span);
+    this.countdownSpan = span;
   }
 
   /** Hinweis am unteren Rand, optional mit Buttons (für Touch-Geräte ohne Tastatur). */
@@ -519,7 +549,7 @@ export class GameView {
           showNames: prefs.showNames,
           glow: prefs.glow,
           time: now,
-          focus: target !== undefined ? { id: target, elapsed: focusElapsed, showName: !prefs.showNames } : undefined,
+          focus: target?.length ? { ids: target, elapsed: focusElapsed, showName: !prefs.showNames } : undefined,
           startArrows:
             focusElapsed >= 0 && focusElapsed < FOCUS_MS ? { own: this.ownIds, elapsed: focusElapsed } : undefined,
         });

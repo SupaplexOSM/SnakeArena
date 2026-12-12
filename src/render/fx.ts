@@ -8,12 +8,15 @@ export const EXTRA_COLORS: Record<ExtraType, string> = {
   triple: '#ffe600',
   shield: '#00e5ff',
   heavy: '#ff2a2a',
+  // Violett: klar getrennt von Gelb, Cyan und Rot – auch bei Rot-Grün-Schwäche (Blau-Anteil)
+  rapid: '#b36bff',
 };
 
 export const EXTRA_LABELS: Record<ExtraType, string> = {
   triple: 'Triple',
   shield: 'Schild',
   heavy: 'Heavy',
+  rapid: 'Rapid',
 };
 
 /** Übersetzt Spielereignisse eines Ticks in Partikeleffekte. */

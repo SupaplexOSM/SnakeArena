@@ -1,7 +1,7 @@
 {
   "name": "snake-arena",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Retro-Arcade-Spiel im Light-Cycle-Stil mit Python-KI-Schnittstelle",
   "license": "MIT",
   "type": "module",

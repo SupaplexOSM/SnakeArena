@@ -4,6 +4,7 @@ import type { NetSession } from '../../net/clientSession';
 import { recordLocalGame } from '../../stats/localStore';
 import { getActiveProfile, profileStatsId } from '../../stats/profiles';
 import { buildRecord, gameId } from '../../stats/record';
+import { ReplayRecorder } from '../../stats/replay';
 import { CAUSE_TEXT, GameView } from '../gameView';
 import type { Nav, Screen } from '../nav';
 import { alertBanner, lobbyScreen } from './lobby';
@@ -70,6 +71,8 @@ export function netGameScreen(session: NetSession): Screen {
     };
 
     /** Jedes beendete Spiel einmal in die lokale Statistik (mit eigenem Profil). */
+    // Replay-Aufnahme: nur wenn das Spiel ab Tick 0 mitverfolgt wird (nicht bei spätem Einstieg)
+    let recorder: ReplayRecorder | null = new ReplayRecorder(state.tick);
     const recordOver = () => {
       const s = session.state;
       if (!s || s.status !== 'over' || recordedStates.has(s) || s.tick === 0) return;
@@ -78,7 +81,9 @@ export function netGameScreen(session: NetSession): Screen {
       const humans = new Map<number, string>();
       const mine = session.mySnakeId !== null ? s.snakes[session.mySnakeId] : undefined;
       if (profile && mine && mine.name === profile.name) humans.set(mine.id, profileStatsId(profile.name));
-      recordLocalGame(buildRecord(gameId(s.seed), new Date().toISOString(), s, new Map(), new Map(), humans));
+      const id = gameId(s.seed);
+      const time = new Date().toISOString();
+      recordLocalGame(buildRecord(id, time, s, new Map(), new Map(), humans), recorder?.build(id, time, s) ?? null);
     };
 
     const showOver = () => {
@@ -95,6 +100,7 @@ export function netGameScreen(session: NetSession): Screen {
 
     const offs = [
       session.on('tick', (ev) => {
+        if (session.lastTick) recorder?.record(session.lastTick);
         view.tickEvents(ev);
         const me = session.mySnakeId !== null ? session.state?.snakes[session.mySnakeId] : undefined;
         if (me && !me.alive && !deadShown && !ev.gameOver) {
@@ -103,12 +109,16 @@ export function netGameScreen(session: NetSession): Screen {
         }
         if (session.role === 'host') for (const issue of session.issues.splice(0)) view.showIssue(issue.message);
       }),
-      session.on('snapshot', (s) => view.replaceState(s, session.mySnakeId)),
+      session.on('snapshot', (s) => {
+        recorder = null; // Neu synchronisiert: Aufnahme lückenhaft
+        view.replaceState(s, session.mySnakeId);
+      }),
       session.on('over', () => showOver()),
       session.on('info', (text) => view.showIssue(text, 4000)),
       session.on('back', () => nav.go(lobbyScreen(session))),
       session.on('start', (s) => {
         // Neues Spiel aus der Lobby, während dieser Bildschirm noch offen ist
+        recorder = new ReplayRecorder(s.tick);
         view.setGame(s, session.mySnakeId);
         countdownUntil = performance.now() + COUNTDOWN_MS;
         started = false;
@@ -164,7 +174,14 @@ export function netGameScreen(session: NetSession): Screen {
         view.showIssue('Hinweis: Im Hintergrund drosselt der Browser den Host – das Spiel läuft dann für alle langsamer.', 6000);
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (session.localKey(e)) e.preventDefault();
+    };
+    // Fokus weg: keyup kommt nicht mehr an – Nitro loslassen
+    const onBlur = () => session.localKey({ type: 'keyup', code: 'ShiftLeft', repeat: false } as KeyboardEvent);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVisibility);
 
     if (state.status === 'over') showOver();
@@ -174,6 +191,8 @@ export function netGameScreen(session: NetSession): Screen {
       for (const off of offs) off();
       view.dispose();
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   };

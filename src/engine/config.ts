@@ -136,7 +136,7 @@ export function shootCooldownTicks(config: Pick<GameConfig, 'tickMs' | 'shotsPer
  * Version der Spielregeln. Bei jeder Regeländerung erhöhen: Replays älterer Versionen lassen
  * sich dann nicht mehr korrekt abspielen und werden übersprungen.
  */
-export const ENGINE_VERSION = 5;
+export const ENGINE_VERSION = 6;
 
 /** Standardkonfiguration der globalen KI-Turniere. */
 export const TOURNAMENT_CONFIG: Readonly<Partial<GameConfig>> = Object.freeze({
@@ -166,6 +166,9 @@ export const RULES = {
   tripleSec: 10,
   shieldSec: 6,
   heavySec: 10,
+  rapidSec: 10,
+  /** Rapid Fire teilt die Nachladezeit durch diesen Faktor. */
+  rapidFactor: 3,
   /** Mittlerer Abstand zwischen zwei Extras je Häufigkeit. */
   extraIntervalSec: { off: 0, rare: 20, normal: 10, frequent: 5 } as Record<ExtrasFrequency, number>,
   /** Extras erscheinen nicht näher als so viele Felder an einem Kopf. */
@@ -187,6 +190,9 @@ export interface Timing {
   triple: number;
   shield: number;
   heavy: number;
+  rapid: number;
+  /** Nachladezeit in Ticks mit Rapid Fire (mindestens 1). */
+  rapidCooldown: number;
   /** Tick, ab dem die Arena schrumpft, -1 = aus. */
   suddenDeathStart: number;
   suddenDeathInterval: number;
@@ -200,8 +206,9 @@ export interface Timing {
 export function computeTiming(config: GameConfig): Timing {
   const t = (s: number) => secondsToTicks(config, s);
   const interval = RULES.extraIntervalSec[config.extras];
+  const shootCooldown = shootCooldownTicks(config);
   return {
-    shootCooldown: shootCooldownTicks(config),
+    shootCooldown,
     projectileSpeed: RULES.projectileSpeed,
     extraLifetime: t(RULES.extraLifetimeSec),
     extraBlink: t(RULES.extraBlinkSec),
@@ -209,6 +216,8 @@ export function computeTiming(config: GameConfig): Timing {
     triple: t(RULES.tripleSec),
     shield: t(RULES.shieldSec),
     heavy: t(RULES.heavySec),
+    rapid: t(RULES.rapidSec),
+    rapidCooldown: Math.max(1, Math.round(shootCooldown / RULES.rapidFactor)),
     suddenDeathStart: config.suddenDeath.enabled ? t(config.suddenDeath.startSeconds) : -1,
     suddenDeathInterval: t(RULES.suddenDeathRingSec),
     suddenDeathWarn: t(RULES.suddenDeathWarnSec),

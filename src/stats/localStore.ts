@@ -1,12 +1,13 @@
 import { addGame, emptyAggregate, type AggregateFile } from './aggregate';
-import type { GameRecord, ReplayIndexEntry } from './types';
+import { clearLocalReplays, saveLocalReplay } from './replayStore';
+import type { GameRecord, Replay, ReplayIndexEntry } from './types';
 
 /**
  * Statistik der lokal im Browser gespielten KI-Arena-Spiele (localStorage).
  * Gleiches Format wie die globale Statistik, damit dieselbe Ansicht beides zeigen kann.
  */
 const KEY = 'snakearena.localStats.v1';
-const KEEP_RECENT = 300;
+const KEEP_RECENT = 1000;
 
 export interface LocalStats {
   aggregate: AggregateFile;
@@ -46,7 +47,12 @@ export function loadLocalStats(): LocalStats {
   return read();
 }
 
-export function recordLocalGame(record: GameRecord): void {
+/**
+ * Spiel in die lokale Statistik übernehmen, optional mit Replay (wird in IndexedDB abgelegt,
+ * damit es sich in der Statistik ansehen lässt).
+ */
+export function recordLocalGame(record: GameRecord, replay?: Replay | null): void {
+  if (replay) void saveLocalReplay(replay);
   const stats = read();
   addGame(stats.aggregate, record);
   stats.recent.unshift(record);
@@ -55,6 +61,7 @@ export function recordLocalGame(record: GameRecord): void {
 }
 
 export function resetLocalStats(): void {
+  void clearLocalReplays();
   try {
     localStorage.removeItem(KEY);
   } catch {

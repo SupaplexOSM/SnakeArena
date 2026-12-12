@@ -64,6 +64,8 @@ export class HostSession extends Emitter<SessionEvents> {
   readonly role = 'host' as const;
   lobby: LobbyState;
   state: GameState | null = null;
+  /** Zuletzt angewendeter Tick (Aktionen, Beitritte, Austritte) – für Replays. */
+  lastTick: TickMsg | null = null;
   mySnakeId: number | null = null;
 
   private readonly inputs = new Map<string, KeyboardInput>(); // Peer-ID -> Eingabe
@@ -413,6 +415,7 @@ export class HostSession extends Emitter<SessionEvents> {
     } else {
       this.driver?.request(state);
     }
+    this.lastTick = msg;
     this.emit('tick', ev);
     if (ev.gameOver) this.emit('over', state);
     return ev;
