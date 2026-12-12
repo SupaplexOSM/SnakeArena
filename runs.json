@@ -1,0 +1,50 @@
+[
+ {
+  "start": "2026-12-12T14:54:33.734Z",
+  "end": "2026-12-12T15:24:05.630Z",
+  "games": 3070,
+  "seconds": 1772,
+  "workers": 4,
+  "engineVersion": 5
+ },
+ {
+  "start": "2026-12-11T23:42:48.997Z",
+  "end": "2026-12-12T00:12:21.447Z",
+  "games": 5137,
+  "seconds": 1772,
+  "workers": 4,
+  "engineVersion": 5
+ },
+ {
+  "start": "2026-12-11T05:58:21.584Z",
+  "end": "2026-12-11T06:27:53.718Z",
+  "games": 5588,
+  "seconds": 1772,
+  "workers": 4,
+  "engineVersion": 5
+ },
+ {
+  "start": "2026-12-10T21:37:25.731Z",
+  "end": "2026-12-10T22:06:57.756Z",
+  "games": 3055,
+  "seconds": 1772,
+  "workers": 4,
+  "engineVersion": 5
+ },
+ {
+  "start": "2026-12-10T07:42:37.772Z",
+  "end": "2026-12-10T08:12:09.414Z",
+  "games": 3989,
+  "seconds": 1772,
+  "workers": 4,
+  "engineVersion": 4
+ },
+ {
+  "start": "2026-12-09T21:59:35.012Z",
+  "end": "2026-12-09T22:29:06.818Z",
+  "games": 3633,
+  "seconds": 1772,
+  "workers": 4,
+  "engineVersion": 4
+ }
+]
