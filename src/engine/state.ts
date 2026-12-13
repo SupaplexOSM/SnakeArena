@@ -122,6 +122,8 @@ export interface Grid {
    * 4 = unten, 8 = links), d. h. die Reihenfolge der Segmente. Für Darstellung und KIs.
    */
   link: Uint8Array;
+  /** Tick, in dem die Zelle zur Spur wurde (für die Kill-Wertung: nur frische Spuren zählen). */
+  placed: Int32Array;
 }
 
 /** Bit in `Grid.link` für eine Richtung. */
@@ -160,6 +162,7 @@ export function createGrid(width: number, height: number, wrap = false): Grid {
     owner,
     wrap,
     link: new Uint8Array(width * height),
+    placed: new Int32Array(width * height),
   };
 }
 
@@ -293,6 +296,7 @@ export function addSnake(state: GameState, player: PlayerInit, spawn: Spawn): Sn
   const i = cellIndex(state.grid, spawn.x, spawn.y);
   state.grid.kind[i] = CELL_TRAIL;
   state.grid.owner[i] = id;
+  state.grid.placed[i] = state.tick;
   state.snakes.push(snake);
   return snake;
 }

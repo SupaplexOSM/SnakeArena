@@ -31,6 +31,8 @@ export interface Snapshot {
   kind: string;
   owner: string;
   link: string;
+  /** Alter der Spurzellen (fehlt in älteren Snapshots). */
+  placed?: string;
   snakes: SnakeState[];
   projectiles: Projectile[];
   extras: ExtraItem[];
@@ -56,6 +58,13 @@ function fromBase64(b64: string): Uint8Array {
   return out;
 }
 
+/** Bytes (z. B. aus Base64) als Int32Array, unabhängig von der Ausrichtung des Puffers. */
+function int32From(bytes: Uint8Array): Int32Array {
+  const out = new Int32Array(bytes.byteLength / 4);
+  new Uint8Array(out.buffer).set(bytes);
+  return out;
+}
+
 export function takeSnapshot(state: GameState): Snapshot {
   const { grid } = state;
   return {
@@ -71,6 +80,7 @@ export function takeSnapshot(state: GameState): Snapshot {
     kind: toBase64(grid.kind),
     owner: toBase64(new Uint8Array(grid.owner.buffer, grid.owner.byteOffset, grid.owner.length)),
     link: toBase64(grid.link),
+    placed: toBase64(new Uint8Array(grid.placed.buffer, grid.placed.byteOffset, grid.placed.byteLength)),
     snakes: structuredClone(state.snakes),
     projectiles: structuredClone(state.projectiles),
     extras: structuredClone(state.extras),
@@ -99,6 +109,7 @@ export function restoreSnapshot(snap: Snapshot): GameState {
       kind: fromBase64(snap.kind),
       owner: new Int8Array(owner.buffer, owner.byteOffset, owner.length),
       link: fromBase64(snap.link),
+      placed: snap.placed ? int32From(fromBase64(snap.placed)) : new Int32Array(snap.width * snap.height),
     },
     snakes: structuredClone(snap.snakes),
     projectiles: structuredClone(snap.projectiles),

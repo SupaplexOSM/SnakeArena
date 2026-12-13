@@ -132,7 +132,7 @@ alone = all(not (mine & reg.around(*o.head)) for o in state.opponents)
 | `burst_left` | noch ausstehende Schüsse einer Triple-Salve |
 | `effects` | `triple`, `shield`, `heavy`, `rapid` (Rest-Ticks), plus `has_shield` usw. |
 | `segments` | alle eigenen Segmente |
-| `stats` | `shots`, `kills`, `heavy_kills`, `segments_destroyed`, `extras` |
+| `stats` | `shots`, `kills`, `heavy_kills`, `segments_destroyed`, `extras` – ein Kill zählt, wenn ein Gegner in deine höchstens 10 Ticks alte Spur fährt, frontal an dir scheitert oder von deinem Heavy Shot getroffen wird (und du den Tick überlebst) |
 
 ## `Projectile` und `Extra`
 

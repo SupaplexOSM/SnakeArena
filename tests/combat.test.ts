@@ -614,3 +614,35 @@ describe('Rapid Fire', () => {
     expect(g.snakes[0]!.effects.rapid).toBe(before - 5);
   });
 });
+
+describe('Kill-Wertung bei fremden Spuren', () => {
+  /** Schlange 0 fährt in eine Spurzelle von Schlange 1, die vor `age` Ticks gelegt wurde. */
+  function crashInto(age: number) {
+    const g = game([
+      { x: 5, y: 5, dir: RIGHT },
+      { x: 25, y: 15, dir: UP },
+      { x: 28, y: 4, dir: DOWN },
+    ]);
+    for (let t = 0; t < 12; t++) step(g, [go, go, go]);
+    const me = g.snakes[0]!;
+    const ahead = { x: me.x + 1, y: me.y }; // fährt nach rechts
+    put(g, ahead.x, ahead.y, CELL_TRAIL, 1);
+    g.grid.placed[cellIndex(g.grid, ahead.x, ahead.y)] = g.tick - age;
+    step(g, [go, go, go]);
+    return g;
+  }
+
+  it('gibt einen Kill für frisch gelegte Spuren', () => {
+    const g = crashInto(3);
+    expect(g.snakes[0]!.deathCause).toBe('trail');
+    expect(g.snakes[0]!.killerId).toBe(1);
+    expect(g.snakes[1]!.stats.kills).toBe(1);
+  });
+
+  it('gibt keinen Kill für alte Spuren', () => {
+    const g = crashInto(40);
+    expect(g.snakes[0]!.deathCause).toBe('trail');
+    expect(g.snakes[0]!.killerId).toBeNull();
+    expect(g.snakes[1]!.stats.kills).toBe(0);
+  });
+});

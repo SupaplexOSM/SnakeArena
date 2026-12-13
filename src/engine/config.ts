@@ -40,7 +40,7 @@ export const LIMITS = {
   tickMs: { min: 40, max: 250 },
   maxPlayers: { min: 1, max: 16 },
   shotsPerSecond: { min: 0.5, max: 3 },
-  suddenDeathStart: { min: 60, max: 900 },
+  suddenDeathStart: { min: 0, max: 900 },
   nitroDuration: { min: 0.5, max: 5 },
   nitroRecharge: { min: 3, max: 30 },
 } as const;
@@ -176,6 +176,8 @@ export const RULES = {
   suddenDeathRingSec: 2.5,
   /** Felder pro Tick mit Nitro. */
   nitroSpeed: 2,
+  /** Fahrt in eine fremde Spur zählt nur als Kill, wenn die Spur höchstens so viele Ticks alt ist. */
+  trailKillTicks: 10,
   suddenDeathWarnSec: 1.5,
 } as const;
 

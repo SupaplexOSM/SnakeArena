@@ -513,7 +513,10 @@ function moveSnakes(state: GameState, ev: TickEvents, kill: KillFn, movers: Snak
     if (kind === CELL_TRAIL) {
       if (shielded) passThrough.add(s.id);
       else {
-        deaths.push([s, owner === s.id ? 'self' : 'trail', owner >= 0 && owner !== s.id ? owner : null]);
+        // Kill nur für frische Spuren: Wer gerade jemandem den Weg abschneidet, war es; bei einer
+        // alten Wand hat der Besitzer mit dem Unfall nichts zu tun.
+        const fresh = state.tick - grid.placed[t]! <= RULES.trailKillTicks;
+        deaths.push([s, owner === s.id ? 'self' : 'trail', owner >= 0 && owner !== s.id && fresh ? owner : null]);
         continue;
       }
     }
@@ -544,6 +547,7 @@ function moveSnakes(state: GameState, ev: TickEvents, kill: KillFn, movers: Snak
     s.y = (t - s.x) / grid.width;
     grid.kind[t] = CELL_TRAIL;
     grid.owner[t] = s.id;
+    grid.placed[t] = state.tick;
     grid.link[t] = linkBit(opposite(s.dir));
     if (grid.owner[from] === s.id && grid.kind[from] !== CELL_EMPTY) grid.link[from]! |= linkBit(s.dir);
     else grid.link[t] = 0;

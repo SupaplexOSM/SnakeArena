@@ -237,7 +237,7 @@ export function gameSettingsRows(
   // Sudden Death
   const sdLabel = h('span', { class: 'value' });
   const sdInput = range(
-    { min: LIMITS.suddenDeathStart.min, max: LIMITS.suddenDeathStart.max, step: 30, value: config.suddenDeath.startSeconds },
+    { min: LIMITS.suddenDeathStart.min, max: LIMITS.suddenDeathStart.max, step: 10, value: config.suddenDeath.startSeconds },
     (v) => {
       change({ suddenDeath: { ...config.suddenDeath, startSeconds: v } });
       updateSd();
@@ -246,7 +246,7 @@ export function gameSettingsRows(
   const updateSd = () => {
     sdInput.disabled = ro || !config.suddenDeath.enabled;
     const s = config.suddenDeath.startSeconds;
-    sdLabel.textContent = config.suddenDeath.enabled ? `ab ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min` : '—';
+    sdLabel.textContent = !config.suddenDeath.enabled ? '—' : s === 0 ? 'ab Start' : `ab ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`;
   };
   const sdButtons = segmented(
     [
