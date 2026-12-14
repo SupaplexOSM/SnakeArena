@@ -1,5 +1,5 @@
 import { preloadPython } from '../../ai/pythonPool';
-import { DEFAULT_AI_ID, findAi } from '../../ai/registry';
+import { DEFAULT_AI_ID, findAi, isSelectableAi } from '../../ai/registry';
 import { leaveSession } from '../../net/active';
 import type { NetSession } from '../../net/clientSession';
 import { LIMITS, normalizeConfig } from '../../engine';
@@ -12,7 +12,7 @@ import { cleanPlayerName, iconButton, loadLocalSetup, playerRows, saveLocalSetup
 import { formRow, gameSettingsRows, isDefaultRules, optionsSection } from '../settingsForm';
 import { multiplayerScreen } from './multiplayer';
 import { netGameScreen } from './netGame';
-import { aiSelect } from './setup';
+import { aiSelect, aiUploader } from './setup';
 
 /**
  * Lobby eines Mehrspieler-Spiels, aufgebaut wie „Neues Spiel“: ein Panel mit eigenem Spieler,
@@ -54,6 +54,24 @@ export function lobbyScreen(session: NetSession): Screen {
         : undefined,
     );
     const statusEl = h('p', { class: 'stats-note' });
+    /** KI-Platz, für den gerade eine eigene KI geladen wird. */
+    let uploadSlot: string | null = null;
+    // Eigene KIs (.py) laden – nur beim Host, der die KIs berechnet
+    const uploader = aiUploader(
+      (id) => {
+        if (uploadSlot && session.role === 'host') session.setAi(uploadSlot, id);
+        uploadSlot = null;
+      },
+      () => {
+        // Entfernte eigene KI: betroffene Plätze bekommen die Standard-KI
+        if (session.role !== 'host') return;
+        for (const s of session.lobby.slots) {
+          if (s.kind === 'ai' && !isSelectableAi(s.aiId ?? '')) session.setAi(s.slotId, DEFAULT_AI_ID);
+        }
+        render(session.lobby);
+      },
+    );
+    const uploadEl = h('div', { class: isHost ? '' : 'hidden' }, ...uploader.elements);
     const startBtn = h('button', { class: 'btn btn-primary hidden', onclick: () => void start() }, 'Start');
     const leaveBtn = h('button', { class: 'btn', onclick: () => void leave() }, isHost ? 'Spiel schließen' : 'Verlassen');
 
@@ -66,7 +84,7 @@ export function lobbyScreen(session: NetSession): Screen {
           { class: 'panel setup-panel' },
           titleEl,
           ...player.rows,
-          formRow('Plätze', h('div', { class: 'lobby-slots-wrap' }, countEl, slotsEl, statusEl)),
+          formRow('Plätze', h('div', { class: 'lobby-slots-wrap' }, countEl, slotsEl, uploadEl, statusEl)),
           options.el,
           h('div', { class: 'panel-actions' }, leaveBtn, startBtn),
         ),
@@ -134,7 +152,15 @@ export function lobbyScreen(session: NetSession): Screen {
         h('span', { class: 'lobby-no' }, no),
         colorButton(slot.slotId, slot.color, editable && isAi),
         editable && isAi
-          ? aiSelect(slot.aiId ?? DEFAULT_AI_ID, (id) => session.role === 'host' && session.setAi(slot.slotId, id))
+          ? aiSelect(
+              slot.aiId ?? DEFAULT_AI_ID,
+              (id) => session.role === 'host' && session.setAi(slot.slotId, id),
+              false,
+              () => {
+                uploadSlot = slot.slotId;
+                uploader.open();
+              },
+            )
           : h('span', { class: 'lobby-name' }, slot.name + (self ? ' (du)' : '')),
         h('span', { class: 'lobby-tag' }, tag),
         editable && !slot.host
@@ -268,6 +294,8 @@ export function lobbyScreen(session: NetSession): Screen {
       }),
     ];
     render(session.lobby);
+    // Tastatur: Host landet auf „Start“ (Enter startet), alle anderen beim eigenen Spieler
+    (isHost ? startBtn : player.focusEl).focus({ preventScroll: true });
     // Spät Beigetretene, deren Spiel schon läuft, landen direkt im Spiel
     if (session.state) setTimeout(() => nav.go(netGameScreen(session)), 0);
 

@@ -269,7 +269,7 @@ export function playScreen(opts: PlayOptions): Screen {
             nav.go(menuScreen);
           break;
         case 'Enter':
-          if (!spectate && phase !== 'over' && phase !== 'loading' && !humansAlive()) void newGame();
+          if (!spectate && phase !== 'over' && phase !== 'loading' && !humansAlive() && !(document.activeElement instanceof HTMLButtonElement)) void newGame();
           break;
       }
     };

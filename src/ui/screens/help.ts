@@ -122,7 +122,7 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
             h(
               'p',
               {},
-              'Jede KI ist eine einzelne Python-Datei. Sie bekommt in jedem Tick den Spielzustand und antwortet mit Lenken, Schießen und Nitro. Zum Ausprobieren lädst du sie unter „Lokales Spiel → Eigene KI → .py laden“ (bleibt nur in deinem Browser). Per Pull Request in den Ordner ais/ nimmt sie an den globalen KI-Turnieren teil.',
+              'Jede KI ist eine einzelne Python-Datei. Sie bekommt in jedem Tick den Spielzustand und antwortet mit Lenken, Schießen und Nitro. Zum Ausprobieren lädst du sie in der KI-Auswahl über „+ Eigene KI laden (.py)“, im lokalen Spiel wie in der Multiplayer-Lobby (bleibt nur in deinem Browser). Per Pull Request in den Ordner ais/ nimmt sie an den globalen KI-Turnieren teil.',
             ),
             h(
               'p',

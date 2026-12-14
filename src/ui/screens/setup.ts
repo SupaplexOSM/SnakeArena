@@ -65,7 +65,7 @@ export function aiSelect(
  * Laden eigener KIs (.py) über einen versteckten Dateidialog plus Liste der geladenen KIs zum
  * Entfernen (nur in diesem Browser gespeichert). `onAdded` erhält die neue KI-Kennung.
  */
-function aiUploader(onAdded: (id: string) => void, onRemoved: () => void) {
+export function aiUploader(onAdded: (id: string) => void, onRemoved: () => void) {
   const listEl = h('div', { class: 'uploads' });
   const fileInput: HTMLInputElement = h('input', { type: 'file', accept: '.py,text/x-python', class: 'hidden' });
   const msg = h('small', { class: 'hint' });

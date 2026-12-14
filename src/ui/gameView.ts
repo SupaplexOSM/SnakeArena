@@ -122,6 +122,7 @@ export class GameView {
   private readonly countdownEl = h('div', { class: 'overlay countdown hidden' });
   private readonly toastEl = h('div', { class: 'toast hidden' });
   private readonly pauseEl = h('div', { class: 'overlay dim hidden' });
+  private stopPauseNav: (() => void) | null = null;
   private readonly overEl = h('div', { class: 'overlay dim hidden' });
   private readonly issuesEl = h('div', { class: 'issues' });
   readonly statsEl: HTMLElement;
@@ -365,6 +366,19 @@ export class GameView {
 
   setPause(visible: boolean, text = 'P: weiter · ESC: Menü', buttons: ResultButton[] = []): void {
     this.pauseEl.classList.toggle('hidden', !visible);
+    this.stopPauseNav?.();
+    this.stopPauseNav = null;
+    // Darunterliegendes Ergebnis-Overlay solange nicht per Tastatur bedienen
+    this.stopResultsNav?.();
+    this.stopResultsNav = null;
+    if (!visible && !this.overEl.classList.contains('hidden')) {
+      this.stopResultsNav = enableKeyNav(this.overEl, { enterPrimary: true });
+      this.overEl.querySelector<HTMLElement>('.btn-primary')?.focus({ preventScroll: true });
+    }
+    // Fokus darf nicht auf einem verdeckten Button bleiben (Enter würde ihn auslösen)
+    if (visible && document.activeElement instanceof HTMLElement && this.overEl.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
     if (visible) {
       this.pauseEl.replaceChildren(
         h(
@@ -375,6 +389,7 @@ export class GameView {
           buttons.length ? h('div', { class: 'panel-actions' }, ...buttons.map((b) => this.button(b))) : null,
         ),
       );
+      if (buttons.length) this.stopPauseNav = enableKeyNav(this.pauseEl);
     }
   }
 
@@ -428,7 +443,7 @@ export class GameView {
     (btns.find((_, i) => buttons[i]!.primary) ?? btns[0])?.focus();
     // Pfeiltasten erst nach einer kurzen Sperre: sie gehören evtl. noch zum gerade beendeten Spiel
     this.stopResultsNav?.();
-    this.stopResultsNav = enableKeyNav(this.overEl, { armDelayMs: RESULTS_ARM_MS });
+    this.stopResultsNav = enableKeyNav(this.overEl, { armDelayMs: RESULTS_ARM_MS, enterPrimary: true });
   }
 
   hideResults(): void {
@@ -560,6 +575,7 @@ export class GameView {
 
   dispose(): void {
     this.stopResultsNav?.();
+    this.stopPauseNav?.();
     music.play('menu');
     cancelAnimationFrame(this.raf);
     this.camera.dispose();

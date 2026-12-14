@@ -153,7 +153,8 @@ export function netGameScreen(session: NetSession): Screen {
 
     const onKey = (e: KeyboardEvent) => {
       if (confirmLeave) {
-        if (e.code === 'Enter') void leave();
+        // Per Pfeiltaste gewählter Button („Nein“) wird von Enter selbst ausgelöst
+        if (e.code === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) void leave();
         else if (e.code === 'Escape') setConfirm(false);
         return;
       }

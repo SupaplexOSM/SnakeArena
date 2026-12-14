@@ -34,6 +34,8 @@ export interface KeyNavOptions {
   wrap?: boolean;
   /** Auch W/A/S/D (außer in Textfeldern). */
   wasd?: boolean;
+  /** Enter ohne Fokus im Bereich betätigt den Haupt-Button (`.btn-primary`). */
+  enterPrimary?: boolean;
 }
 
 /** Markiert einen Container als Auswahlgruppe; das gewählte Element trägt die Klasse `selected`. */
@@ -265,7 +267,15 @@ export function enableKeyNav(scope: HTMLElement, opts: KeyNavOptions = {}): () =
 
   const onEnter = (e: KeyboardEvent) => {
     const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || !scope.contains(active)) return;
+    if (!(active instanceof HTMLElement) || !scope.contains(active)) {
+      const primary = opts.enterPrimary ? candidates(scope).find((el) => el.classList.contains('btn-primary')) : null;
+      if (primary) {
+        e.preventDefault();
+        focusEl(primary);
+        primary.click();
+      }
+      return;
+    }
     const group = radioOf(active, scope);
     if (group) {
       e.preventDefault();
