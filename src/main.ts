@@ -27,6 +27,9 @@ async function boot() {
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'click', 'keydown', 'keyup', 'touchend']) {
     window.addEventListener(type, unlock, { capture: true, passive: true });
   }
+  // Sofort versuchen: Erlaubt der Browser Ton ohne Benutzeraktion (z. B. Autoplay für die Seite
+  // freigegeben oder oft besucht), läuft die Menümusik gleich; sonst startet sie mit der ersten Aktion.
+  sfx.unlock();
   // Nach dem Zurückkehren in den Tab (z. B. iOS unterbricht Audio) wieder aufnehmen
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && sfx.audio()) unlock();

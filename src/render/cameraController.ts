@@ -2,6 +2,12 @@ import type { GameState } from '../engine';
 import { headMotion } from './motion';
 import { fitCamera, type Camera } from './camera';
 
+/**
+ * Zoom beim Einrasten auf eine Schlange („Ego-Perspektive“), relativ zur Übersicht.
+ * Vorher 2,2 – das war etwa zwei Mausrad-Stufen zu nah.
+ */
+const FOLLOW_ZOOM = 1.6;
+
 /** Fangradius für Klicks auf einen Kopf in Bildschirmpixeln. */
 const HEAD_PICK_PX = 48;
 
@@ -90,7 +96,7 @@ export class CameraController {
       this.fitted = false;
       // Beim Einrasten etwas heranzoomen, falls noch die Übersicht aktiv ist.
       const fitScale = this.fitScale();
-      if (this.camera.scale < fitScale * 1.8) this.camera.scale = fitScale * 2.2;
+      if (this.camera.scale < fitScale * FOLLOW_ZOOM * 0.8) this.camera.scale = fitScale * FOLLOW_ZOOM;
     }
     this.onFollowChange(id);
   }
