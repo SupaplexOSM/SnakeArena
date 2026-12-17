@@ -1,5 +1,5 @@
 export type SpawnMode = 'pattern' | 'random';
-export type ExtrasFrequency = 'off' | 'rare' | 'normal' | 'frequent';
+export type ItemFrequency = 'off' | 'rare' | 'normal' | 'frequent';
 
 export interface NitroConfig {
   enabled: boolean;
@@ -27,7 +27,7 @@ export interface GameConfig {
   spawnMode: SpawnMode;
   /** Durchlässige Ränder: wer das Feld verlässt, erscheint auf der gegenüberliegenden Seite. */
   wrap: boolean;
-  extras: ExtrasFrequency;
+  items: ItemFrequency;
   suddenDeath: SuddenDeathConfig;
   nitro: NitroConfig;
   /** Hartes Tick-Limit (0 = unbegrenzt). Sicherung für KI-Spiele. */
@@ -54,7 +54,7 @@ export const DEFAULT_CONFIG: Readonly<GameConfig> = Object.freeze({
   lateJoin: false,
   spawnMode: 'pattern',
   wrap: false,
-  extras: 'normal',
+  items: 'normal',
   suddenDeath: Object.freeze({ enabled: true, startSeconds: 240 }),
   nitro: Object.freeze({ enabled: true, durationSeconds: 2.5, rechargeSeconds: 12 }),
   maxTicks: 0,
@@ -78,6 +78,8 @@ function num(v: unknown, fallback: number): number {
 /** Ergänzt fehlende Werte und begrenzt alles auf gültige Bereiche. */
 export function normalizeConfig(partial: Partial<GameConfig> = {}): GameConfig {
   const d = DEFAULT_CONFIG;
+  // Gespeicherte Einstellungen älterer Versionen: „Items“ hießen früher „Extras“
+  const items = partial.items ?? (partial as { extras?: ItemFrequency }).extras;
   const sd = partial.suddenDeath ?? d.suddenDeath;
   const nitro = partial.nitro ?? d.nitro;
   return {
@@ -95,9 +97,9 @@ export function normalizeConfig(partial: Partial<GameConfig> = {}): GameConfig {
     lateJoin: partial.lateJoin ?? d.lateJoin,
     spawnMode: partial.spawnMode === 'random' ? 'random' : 'pattern',
     wrap: partial.wrap === true,
-    extras: (['off', 'rare', 'normal', 'frequent'] as const).includes(partial.extras as ExtrasFrequency)
-      ? (partial.extras as ExtrasFrequency)
-      : d.extras,
+    items: (['off', 'rare', 'normal', 'frequent'] as const).includes(items as ItemFrequency)
+      ? (items as ItemFrequency)
+      : d.items,
     suddenDeath: {
       enabled: sd.enabled ?? d.suddenDeath.enabled,
       startSeconds: Math.round(
@@ -136,7 +138,7 @@ export function shootCooldownTicks(config: Pick<GameConfig, 'tickMs' | 'shotsPer
  * Version der Spielregeln. Bei jeder Regeländerung erhöhen: Replays älterer Versionen lassen
  * sich dann nicht mehr korrekt abspielen und werden übersprungen.
  */
-export const ENGINE_VERSION = 6;
+export const ENGINE_VERSION = 7;
 
 /** Standardkonfiguration der globalen KI-Turniere. */
 export const TOURNAMENT_CONFIG: Readonly<Partial<GameConfig>> = Object.freeze({
@@ -147,7 +149,7 @@ export const TOURNAMENT_CONFIG: Readonly<Partial<GameConfig>> = Object.freeze({
   // Symmetrische Startpositionen: keine KI hat durch Zufall einen besseren Start.
   spawnMode: 'pattern',
   wrap: false,
-  extras: 'normal',
+  items: 'normal',
   suddenDeath: Object.freeze({ enabled: true, startSeconds: 180 }),
   nitro: Object.freeze({ enabled: true, durationSeconds: 2.5, rechargeSeconds: 12 }),
   // Sicherheitsnetz, falls Sudden Death nicht zum Ende führt
@@ -160,19 +162,25 @@ export const RULES = {
   projectileSpeed: 2,
   /** Projektile pro Salve mit Triple Shot. */
   tripleBurst: 3,
-  extraLifetimeSec: 15,
-  /** So lange vor dem Verschwinden blinkt ein Extra. */
-  extraBlinkSec: 4.5,
-  tripleSec: 10,
+  itemLifetimeSec: 15,
+  /** So lange vor dem Verschwinden blinkt ein Item. */
+  itemBlinkSec: 4.5,
   shieldSec: 6,
-  heavySec: 10,
-  rapidSec: 10,
+  /**
+   * Schuss-Items (Triple, Heavy, Rapid) verbrauchen sich beim Einsatz: Ein Item reicht für so viele
+   * Salven (Triple), Heavy-Projektile bzw. Schüsse mit verkürzter Nachladezeit (Rapid) …
+   */
+  tripleUses: 8,
+  heavyUses: 5,
+  rapidUses: 25,
+  /** … und läuft ungenutzt nach so vielen Sekunden ab (Einsätze beschleunigen das entsprechend). */
+  shotItemSec: 45,
   /** Rapid Fire teilt die Nachladezeit durch diesen Faktor. */
   rapidFactor: 3,
-  /** Mittlerer Abstand zwischen zwei Extras je Häufigkeit. */
-  extraIntervalSec: { off: 0, rare: 20, normal: 10, frequent: 5 } as Record<ExtrasFrequency, number>,
-  /** Extras erscheinen nicht näher als so viele Felder an einem Kopf. */
-  extraSafeDistance: 3,
+  /** Mittlerer Abstand zwischen zwei Items je Häufigkeit. */
+  itemIntervalSec: { off: 0, rare: 20, normal: 10, frequent: 5 } as Record<ItemFrequency, number>,
+  /** Items erscheinen nicht näher als so viele Felder an einem Kopf. */
+  itemSafeDistance: 3,
   suddenDeathRingSec: 2.5,
   /** Felder pro Tick mit Nitro. */
   nitroSpeed: 2,
@@ -185,14 +193,21 @@ export const RULES = {
 export interface Timing {
   shootCooldown: number;
   projectileSpeed: number;
-  extraLifetime: number;
-  extraBlink: number;
-  /** Mittlerer Abstand zwischen Extras in Ticks, 0 = keine Extras. */
-  extraInterval: number;
+  itemLifetime: number;
+  itemBlink: number;
+  /** Mittlerer Abstand zwischen Items in Ticks, 0 = keine Items. */
+  itemInterval: number;
+  /** Budget eines eingesammelten Items in Ticks: Es sinkt um 1 pro Tick und um `…Cost` pro Einsatz. */
   triple: number;
   shield: number;
   heavy: number;
   rapid: number;
+  /** Kosten einer Triple-Salve (in Ticks Budget). */
+  tripleCost: number;
+  /** Kosten eines Heavy-Projektils. */
+  heavyCost: number;
+  /** Kosten eines Schusses mit Rapid Fire. */
+  rapidCost: number;
   /** Nachladezeit in Ticks mit Rapid Fire (mindestens 1). */
   rapidCooldown: number;
   /** Tick, ab dem die Arena schrumpft, -1 = aus. */
@@ -207,18 +222,22 @@ export interface Timing {
 
 export function computeTiming(config: GameConfig): Timing {
   const t = (s: number) => secondsToTicks(config, s);
-  const interval = RULES.extraIntervalSec[config.extras];
+  const interval = RULES.itemIntervalSec[config.items];
   const shootCooldown = shootCooldownTicks(config);
+  const shotItem = t(RULES.shotItemSec);
   return {
     shootCooldown,
     projectileSpeed: RULES.projectileSpeed,
-    extraLifetime: t(RULES.extraLifetimeSec),
-    extraBlink: t(RULES.extraBlinkSec),
-    extraInterval: interval > 0 ? t(interval) : 0,
-    triple: t(RULES.tripleSec),
+    itemLifetime: t(RULES.itemLifetimeSec),
+    itemBlink: t(RULES.itemBlinkSec),
+    itemInterval: interval > 0 ? t(interval) : 0,
+    triple: shotItem,
     shield: t(RULES.shieldSec),
-    heavy: t(RULES.heavySec),
-    rapid: t(RULES.rapidSec),
+    heavy: shotItem,
+    rapid: shotItem,
+    tripleCost: Math.ceil(shotItem / RULES.tripleUses),
+    heavyCost: Math.ceil(shotItem / RULES.heavyUses),
+    rapidCost: Math.ceil(shotItem / RULES.rapidUses),
     rapidCooldown: Math.max(1, Math.round(shootCooldown / RULES.rapidFactor)),
     suddenDeathStart: config.suddenDeath.enabled ? t(config.suddenDeath.startSeconds) : -1,
     suddenDeathInterval: t(RULES.suddenDeathRingSec),

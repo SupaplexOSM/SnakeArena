@@ -2,10 +2,10 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Rng, createGame, findJoinSpawn, joinSnake, restoreSnapshot, retireSnake, stateHash, step, takeSnapshot, type PlayerInit } from '../src/engine';
+import { Rng, cloneState, createGame, findJoinSpawn, joinSnake, restoreSnapshot, retireSnake, stateHash, step, takeSnapshot, type PlayerInit } from '../src/engine';
 import { addGame, emptyAggregate, ranking, summarize, type AggregateFile } from '../src/stats/aggregate';
 import { emptyFilter, matchesFilter, winnersOf } from '../src/stats/gameFilter';
-import { decodeAction, encodeAction, openReplay, ReplayRecorder } from '../src/stats/replay';
+import { decodeAction, encodeAction, openReplay, parseReplay, replayFileName, ReplayRecorder, serializeReplay } from '../src/stats/replay';
 import type { GameRecord, PlayerRecord, Replay } from '../src/stats/types';
 import { pickPlayers, runTournament } from '../tools/lib/tournament';
 import { TrainingBot } from '../src/ai/builtin/trainingBot';
@@ -24,7 +24,7 @@ function player(ai: string, rank: number, winPercent: number, survivedTicks: num
     shots: 2,
     kills: 0,
     segmentsDestroyed: 1,
-    extras: { triple: 1, shield: 0, heavy: 0, rapid: 0 },
+    items: { triple: 1, shield: 0, heavy: 0, rapid: 0 },
     errors: 0,
     avgMs: 2,
     ...extra,
@@ -53,7 +53,7 @@ describe('Statistik-Aggregat', () => {
     expect(a.histogram[0]).toBe(1);
     expect(a.survived).toBe(1);
     expect(a.deathCauses.trail).toBe(1);
-    expect(a.extras.triple).toBe(2);
+    expect(a.items.triple).toBe(2);
     expect(a.kills).toBe(2);
     expect(a.heavyKills).toBe(1);
     expect(summarize(a).heavyKillsPerGame).toBe(0.5);
@@ -175,7 +175,7 @@ describe('Replay-Aufnahme', () => {
   const pl = (name: string): PlayerInit => ({ name, color: '#fff', kind: 'human' });
   it('spielt Spiele mit Austritt und Beitritt exakt nach', () => {
     // Startpositionen aus Seed und Konfiguration (wie im echten Spiel; Replays speichern keine Spawns)
-    const live = createGame({ width: 120, height: 90, extras: 'frequent', spawnMode: 'pattern' }, [pl('A'), pl('B'), pl('C')], 42);
+    const live = createGame({ width: 120, height: 90, items: 'frequent', spawnMode: 'pattern' }, [pl('A'), pl('B'), pl('C')], 42);
     const rec = new ReplayRecorder(live.tick);
     // Deterministische Bots, damit das Spiel lange genug läuft
     const bots: TrainingBot[] = [];
@@ -210,7 +210,7 @@ describe('Replay-Aufnahme', () => {
   });
 
   it('Zurückspulen über Zwischenstände ergibt exakt den früheren Zustand', () => {
-    const live = createGame({ width: 64, height: 48, extras: 'frequent' }, [pl('A'), pl('B')], 7);
+    const live = createGame({ width: 64, height: 48, items: 'frequent' }, [pl('A'), pl('B')], 7);
     const rec = new ReplayRecorder(0);
     const bots = [new TrainingBot(1), new TrainingBot(2)];
     const hashes: number[] = [stateHash(live)];
@@ -234,6 +234,36 @@ describe('Replay-Aufnahme', () => {
     }
     expect(stateHash(back)).toBe(hashes[24]);
     expect(stateHash(o.state)).toBe(hashes[25]);
+  });
+
+  it('Kopien (cloneState) laufen unabhängig und identisch weiter', () => {
+    const a = createGame({ width: 50, height: 40, items: 'frequent', wrap: true }, [pl('A'), pl('B'), pl('C')], 11);
+    const bots = [new TrainingBot(1), new TrainingBot(2), new TrainingBot(3)];
+    const act = (st: typeof a) => st.snakes.map((s) => (s.alive ? bots[s.id]!.act(st, s.id) : undefined));
+    for (let t = 0; t < 30; t++) step(a, act(a));
+    const b = cloneState(a);
+    const before = stateHash(a);
+    expect(stateHash(b)).toBe(before);
+    // Original weiterlaufen lassen: die Kopie bleibt unverändert
+    for (let t = 0; t < 10 && a.status === 'running'; t++) step(a, act(a));
+    expect(stateHash(b)).toBe(before);
+    expect(b.grid.kind).not.toBe(a.grid.kind);
+  });
+
+  it('Replay-Dateien: speichern und laden ergibt dasselbe Replay, Fremdes wird abgelehnt', () => {
+    const live = createGame({ width: 40, height: 30 }, [pl('A'), pl('B')], 5);
+    const rec = new ReplayRecorder(0);
+    for (let t = 0; t < 20 && live.status === 'running'; t++) {
+      const actions = live.snakes.map(() => ({ turn: 0 as const, shoot: false }));
+      rec.record(actions);
+      step(live, actions);
+    }
+    const replay = rec.build('20261217T120000-abc', '2026-12-17T12:00:00Z', live)!;
+    expect(parseReplay(serializeReplay(replay))).toEqual(replay);
+    expect(replayFileName(replay)).toBe('snake-arena-replay-20261217T120000-abc.json');
+    expect(() => parseReplay('nicht json')).toThrow(/JSON/);
+    expect(() => parseReplay('{"foo":1}')).toThrow(/kein Snake-Arena-Replay/);
+    expect(() => parseReplay(serializeReplay({ ...replay, engineVersion: -1 }))).toThrow(/Regel-Version/);
   });
 
   it('ist ungültig, wenn die Aufnahme nicht bei Tick 0 beginnt', () => {

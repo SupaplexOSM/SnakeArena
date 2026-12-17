@@ -17,7 +17,7 @@ import {
  *
  * Strategie: von den drei Optionen die mit dem meisten erreichbaren Raum, leicht verrauscht.
  * Schießt sich frei, wenn hinter einer Wand deutlich mehr Platz ist, nutzt den Schild zum
- * Durchfahren und steuert erreichbare Extras an.
+ * Durchfahren und steuert erreichbare Items an.
  */
 export class TrainingBot {
   private readonly rng: Rng;
@@ -31,9 +31,9 @@ export class TrainingBot {
     const { grid } = state;
     const heads = new Set(state.snakes.filter((o) => o.alive).map((o) => o.y * grid.width + o.x));
     const shielded = s.effects.shield > 1;
-    const nearestExtra = (x: number, y: number) =>
-      state.extras.reduce((m, e) => Math.min(m, Math.abs(e.x - x) + Math.abs(e.y - y)), Infinity);
-    const extraDist = nearestExtra(s.x, s.y);
+    const nearestItem = (x: number, y: number) =>
+      state.items.reduce((m, e) => Math.min(m, Math.abs(e.x - x) + Math.abs(e.y - y)), Infinity);
+    const itemDist = nearestItem(s.x, s.y);
 
     let best: Turn = 0;
     let bestScore = -Infinity;
@@ -53,7 +53,7 @@ export class TrainingBot {
           if (turn === 0) score += 4;
           score += this.rng.next() * 6;
           if (turn !== 0 && this.rng.chance(this.wobble)) score += 20;
-          if (extraDist < 25 && nearestExtra(nx, ny) < extraDist) score += 12;
+          if (itemDist < 25 && nearestItem(nx, ny) < itemDist) score += 12;
         }
       }
       if (score > bestScore) {

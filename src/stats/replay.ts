@@ -147,3 +147,48 @@ export function openReplay(replay: Replay): OpenedReplay {
     },
   };
 }
+
+/** Dateiname für ein gespeichertes Replay. */
+export function replayFileName(replay: Replay): string {
+  return `snake-arena-replay-${replay.id.replace(/[^\w-]/g, '_')}.json`;
+}
+
+/** Replay als Datei-Inhalt (dasselbe Format wie die Turnier-Replays unter `replays/<id>.json`). */
+export function serializeReplay(replay: Replay): string {
+  return JSON.stringify(replay);
+}
+
+/**
+ * Liest eine Replay-Datei und prüft ihren Aufbau. Wirft mit verständlicher Meldung, wenn es kein
+ * Replay ist oder es von einer anderen Regel-Version stammt.
+ */
+export function parseReplay(text: string): Replay {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('Die Datei ist kein gültiges JSON.');
+  }
+  const r = data as Partial<Replay> | null;
+  const ok =
+    !!r &&
+    typeof r === 'object' &&
+    typeof r.id === 'string' &&
+    typeof r.time === 'string' &&
+    typeof r.engineVersion === 'number' &&
+    typeof r.seed === 'number' &&
+    typeof r.ticks === 'number' &&
+    r.ticks > 0 &&
+    !!r.config &&
+    typeof r.config === 'object' &&
+    Array.isArray(r.players) &&
+    r.players.every((p) => p && typeof p.name === 'string' && typeof p.color === 'string' && typeof p.ai === 'string') &&
+    typeof r.actions === 'string' &&
+    (r.events === undefined || Array.isArray(r.events));
+  if (!ok) throw new Error('Die Datei enthält kein Snake-Arena-Replay.');
+  const replay = r as Replay;
+  if (replay.engineVersion !== ENGINE_VERSION) {
+    throw new Error(`Replay ${replay.id} stammt von Regel-Version ${replay.engineVersion}, aktuell ist ${ENGINE_VERSION} – es lässt sich nicht mehr abspielen.`);
+  }
+  return replay;
+}

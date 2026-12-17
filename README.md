@@ -1,6 +1,6 @@
 # Snake Arena
 
-Retro-Arcade-Spiel im Light-Cycle-Stil: Jede Schlange fährt ununterbrochen und hinterlässt eine Wand. Wer in eine Wand oder den Rand fährt, ist raus – wer am längsten überlebt, gewinnt. Dazu kommen Schüsse, Nitro, Extras und eine Arena, in der selbst geschriebene **Python-KIs** gegeneinander antreten.
+Retro-Arcade-Spiel im Light-Cycle-Stil: Jede Schlange fährt ununterbrochen und hinterlässt eine Wand. Wer in eine Wand oder den Rand fährt, ist raus – wer am längsten überlebt, gewinnt. Dazu kommen Schüsse, Nitro, Items und eine Arena, in der selbst geschriebene **Python-KIs** gegeneinander antreten.
 
 Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub Pages ausgeliefert – ohne eigenen Server.
 
@@ -8,20 +8,21 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 
 ## Spielmodi
 
-- **Lokales Spiel:** du gegen KIs – oder zu zweit im Splitscreen am selben Rechner, auf Wunsch mit KIs. Spielfeldgröße, Spielerzahl, Extras, Nitro, Sudden Death, durchlässige Ränder u. v. m. sind im Setup einstellbar.
+- **Lokales Spiel:** du gegen KIs – oder zu zweit im Splitscreen am selben Rechner, auf Wunsch mit KIs. Spielfeldgröße, Spielerzahl, Items, Nitro, Sudden Death, durchlässige Ränder u. v. m. sind im Setup einstellbar.
 - **Multiplayer:** online mit anderen, direkt zwischen den Browsern per WebRTC. Freie Plätze lassen sich mit KIs füllen.
 - **KI-Arena:** Python-KIs spielen gegeneinander – entweder als Wiedergabe der globalen Turniere oder live im Browser berechnet. Tempo von ¼× bis 8×, Pause, Einzelschritte (Punkt; bei Replays mit Komma auch zurück) und „◀ Vorheriges / Nächstes ▶“ zum chronologischen Blättern durch alle gespeicherten Spiele (global: alle Turnier-Replays, lokal: alle im Browser gespeicherten Spiele). Jedes Spiel aus der Statistik lässt sich hier als Replay ansehen – auch lokale Spiele mit Menschen.
+- **Replays:** über die Statistik, den Replay-Button nach jedem lokalen Spiel oder eine Replay-Datei („Laden“). Replays laufen auch rückwärts (◀ bzw. R, mit allen Tempostufen und weicher Bewegung), lassen sich über den Fortschrittsbalken unter dem Spielfeld an jede Stelle spulen (auch per Ziehen, Pos1/Ende springen an Anfang/Ende), tragen eine eindeutige ID (z. B. `#20261217T214411-1hs1w2p`, oben links im Spielfeld; Klick darauf oder auf `#` kopiert sie) und lassen sich als JSON-Datei speichern („Speichern“; im selben Format wie die Turnier-Replays unter `replays/<id>.json`). Nach Mehrspieler-Spielen gibt es „Replay speichern“.
 - **Statistik:** Ranglisten und Detailauswertungen pro KI bzw. Spieler, mit Replays der letzten Spiele.
 
 ## Spielregeln in Kürze
 
-- **Schießen** zerstört das erste Wandstück vor dir – auch noch im letzten Moment vor dem Aufprall. Danach muss die Kanone kurz nachladen.
+- **Schießen** zerstört das erste Wandstück vor dir – auch noch im letzten Moment vor dem Aufprall. Danach muss die Kanone kurz nachladen; mit gehaltener Taste feuert sie automatisch weiter (Dauerfeuer).
 - **Nitro** verdoppelt kurz die Geschwindigkeit; der Speicher lädt sich langsam wieder auf.
-- **Extras** liegen eine Weile auf dem Feld:
-  - *Triple Shot* – jeder Schuss wird zur Salve aus drei Projektilen.
-  - *Rapid Fire* – die Kanone lädt dreimal so schnell nach (kombinierbar mit Triple und Heavy).
-  - *Schild* – durch Spuren hindurchfahren und sie dabei zerstören (Arena-Wände bleiben tödlich).
-  - *Heavy Shot* – stärkere Projektile, die in einem 3x3-Bereich explodieren und dabei auch Nachbarfelder und sogar Gegner wegsprengen. Nur ein Schild schützt.
+- **Items** liegen eine Weile auf dem Feld. Triple, Rapid und Heavy verbrauchen sich beim Schießen und laufen sonst nur langsam ab – man kann sie also für eine gute Gelegenheit aufsparen.
+  - *Triple Shot* – jeder Schuss wird zur Salve aus drei Projektilen (8 Salven).
+  - *Rapid Fire* – die Kanone lädt dreimal so schnell nach (25 Schüsse, kombinierbar mit Triple und Heavy).
+  - *Schild* – 6 Sekunden lang durch Spuren hindurchfahren und sie dabei zerstören (Arena-Wände bleiben tödlich).
+  - *Heavy Shot* – 5 stärkere Projektile, die in einem 3x3-Bereich explodieren und dabei auch Nachbarfelder und sogar Gegner wegsprengen. Nur ein Schild schützt.
 - **Sudden Death** (optional) schließt die Arena ab einer einstellbaren Zeit Ring für Ring.
 
 ## Steuerung
@@ -29,7 +30,7 @@ Das Spiel läuft komplett im Browser und wird als statische Seite über GitHub P
 | Taste | Aktion |
 |---|---|
 | Pfeiltasten / WASD | Lenken (absolute Richtung, keine 180°-Wende) |
-| Leertaste | Schießen |
+| Leertaste | Schießen (antippen = Einzelschuss, halten = Dauerfeuer) |
 | Fahrtrichtung halten | Nitro, solange gedrückt (und Ladung da ist); nach dem Abbiegen die Taste einfach weiter halten – kurzes Antippen lenkt nur |
 | Maus | Ansicht ziehen und zoomen; Klick auf einen Kopf folgt dieser Schlange |
 | K | eigener Schlange folgen / zurück zum ganzen Feld |
@@ -76,7 +77,7 @@ Die vollständige API-Beschreibung steht in [docs/KI-SCHNITTSTELLE.md](docs/KI-S
 
 **So spielt Claudopus:**
 
-- **Kampfphase:** Solange Gegner den eigenen Bereich erreichen können, bewertet Claudopus jede Option (links, geradeaus, rechts, jeweils mit und ohne Nitro) vor allem danach, wie viele Felder es vor allen Gegnern erreicht (Voronoi-Gebiet). Dazu kommen der verbleibende Raum, Kopf-an-Kopf-Gefahren, Heavy-Projektile, Sudden Death und erreichbare Extras.
+- **Kampfphase:** Solange Gegner den eigenen Bereich erreichen können, bewertet Claudopus jede Option (links, geradeaus, rechts, jeweils mit und ohne Nitro) vor allem danach, wie viele Felder es vor allen Gegnern erreicht (Voronoi-Gebiet). Dazu kommen der verbleibende Raum, Kopf-an-Kopf-Gefahren, Heavy-Projektile, Sudden Death und erreichbare Items.
 - **Endspiel:** Ist Claudopus von allen abgeschnitten, plant es einen möglichst langen Weg durch den eigenen Bereich: zuerst gierig an den Wänden entlang, dann werden Schritt für Schritt Umwege eingefügt. So füllt es den Bereich fast vollständig aus.
 - **Schießen als Werkzeug:** Spuren sind nur ein Feld dick. Liegt dahinter mehr Platz, biegt Claudopus ab, schießt ein Loch und fährt hindurch. Im Endspiel plant es den besten Ausstiegspunkt: erst den eigenen Bereich ausfahren, dann ausbrechen.
 
@@ -105,7 +106,7 @@ npm run bench        # kurzer Headless-Benchmark der KIs
 npm run tournament -- --games 50   # lokales Turnier, schreibt nach public/data/
 ```
 
-Mit `?debug` an der URL zeigt das Spiel die Zeichenzeit pro Frame, die Tasten 1–3 geben dem eigenen Spieler ein Extra, und der Spielzustand ist in der Konsole als `window.__snakeArena` erreichbar.
+Mit `?debug` an der URL zeigt das Spiel die Zeichenzeit pro Frame, die Tasten 1–3 geben dem eigenen Spieler ein Item, und der Spielzustand ist in der Konsole als `window.__snakeArena` erreichbar.
 
 ### Technik
 

@@ -1,5 +1,5 @@
 import { findAi } from '../../ai/registry';
-import { ENGINE_VERSION, EXTRA_TYPES, TOURNAMENT_CONFIG, type DeathCause } from '../../engine';
+import { ENGINE_VERSION, ITEM_TYPES, TOURNAMENT_CONFIG, type DeathCause } from '../../engine';
 import { ranking, summarize, type AggregateFile, type AiStats, type RankingFilter } from '../../stats/aggregate';
 import {
   emptyFilter,
@@ -23,6 +23,7 @@ import {
   type GlobalData,
 } from '../../stats/localStore';
 import { loadLocalReplay, localReplayIds } from '../../stats/replayStore';
+import { pickReplayFile } from '../replayFiles';
 import type { GameRecord, Replay } from '../../stats/types';
 import { barList, columnChart, divergingBarList, lineChart, statTile } from '../charts';
 import { formatTime, h } from '../dom';
@@ -44,7 +45,7 @@ const CAUSES: Record<DeathCause | 'survived', string> = {
   suddendeath: 'Sudden Death',
   left: 'Verlassen',
 };
-const EXTRA_NAMES: Record<string, string> = { triple: 'Triple', shield: 'Schild', heavy: 'Heavy', rapid: 'Rapid Fire' };
+const ITEM_NAMES: Record<string, string> = { triple: 'Triple', shield: 'Schild', heavy: 'Heavy', rapid: 'Rapid Fire' };
 
 /** Anzeigename: aus der KI-Datei bzw. dem Profil, sonst der gespeicherte Name. */
 const aiName = (id: string, fallback: string) =>
@@ -117,6 +118,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
           h(
             'div',
             { class: 'hud-stats' },
+            h('button', { class: 'seg-btn', title: 'Gespeicherte Replay-Datei abspielen', onclick: () => void openReplayFile() }, 'Replay laden'),
             h('button', { class: 'seg-btn', onclick: () => nav.go(arenaScreen()) }, 'KI-Arena'),
             h('button', { class: 'seg-btn', onclick: () => nav.go(menuScreen) }, 'Menü'),
           ),
@@ -230,6 +232,16 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         ),
         gamesEl,
       );
+    }
+
+    /** Replay-Datei wählen und abspielen. */
+    async function openReplayFile() {
+      try {
+        const replay = await pickReplayFile();
+        if (replay) nav.go(arenaScreen({ replay, source: 'local', label: 'Replay-Datei' }));
+      } catch (err) {
+        alert(err instanceof Error ? err.message : String(err));
+      }
     }
 
     /** Replay laden (global vom Server, lokal aus dem Browser) und in der Arena abspielen. */
@@ -365,7 +377,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
             ? h('span', { class: 'game-error', title: errors.map((p) => `${p.name}: ${p.lastError}`).join('\n') }, 'Fehler')
             : null,
           replayIds.has(g.id) && g.engineVersion === ENGINE_VERSION
-            ? h('button', { class: 'seg-btn', onclick: (e: MouseEvent) => void watch(g.id, e.currentTarget as HTMLButtonElement) }, 'Ansehen')
+            ? h('button', { class: 'seg-btn', title: `Replay #${g.id} ansehen`, onclick: (e: MouseEvent) => void watch(g.id, e.currentTarget as HTMLButtonElement) }, 'Ansehen')
             : null,
         );
       });
@@ -568,9 +580,9 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
               { label: 'Timeouts', get: (a: AiStats) => (a.timeouts ?? 0) / a.games, digits: 2, lowerIsBetter: true },
               { label: 'Fehler', get: (a: AiStats) => a.errors / a.games, digits: 2, lowerIsBetter: true },
             ]),
-        ...EXTRA_TYPES.map((t) => ({
-          label: `Extra ${EXTRA_NAMES[t] ?? t}`,
-          get: (a: AiStats) => (a.extras[t] ?? 0) / a.games,
+        ...ITEM_TYPES.map((t) => ({
+          label: `Item ${ITEM_NAMES[t] ?? t}`,
+          get: (a: AiStats) => (a.items[t] ?? 0) / a.games,
           digits: 2,
         })),
       ];

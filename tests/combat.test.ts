@@ -7,8 +7,10 @@ import {
   LEFT,
   RIGHT,
   UP,
-  applyExtra,
+  RULES,
+  applyItem,
   cellIndex,
+  itemUsesLeft,
   createGame,
   step,
   type Action,
@@ -23,10 +25,10 @@ const players = (n: number): PlayerInit[] =>
 const go: Action = { turn: 0, shoot: false };
 const shoot: Action = { turn: 0, shoot: true };
 
-/** Spiel ohne Zufallselemente (keine Extras, kein Sudden Death). */
+/** Spiel ohne Zufallselemente (keine Items, kein Sudden Death). */
 function game(spawns: Spawn[], extra: Partial<GameConfig> = {}): GameState {
   return createGame(
-    { width: 30, height: 20, extras: 'off', suddenDeath: { enabled: false, startSeconds: 240 }, ...extra },
+    { width: 30, height: 20, items: 'off', suddenDeath: { enabled: false, startSeconds: 240 }, ...extra },
     players(spawns.length),
     1,
     spawns,
@@ -127,7 +129,7 @@ describe('Projektile', () => {
       { x: 9, y: 5, dir: LEFT },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[0]!, 'heavy');
     step(g, [shoot, go, go]); // Projektil (7,5); S0 -> (6,5), S1 -> (8,5)
     const ev = step(g, [go, go, go]); // Projektil trifft Kopf (8,5)
     expect(g.snakes[1]!.alive).toBe(false);
@@ -143,8 +145,8 @@ describe('Projektile', () => {
       { x: 5, y: 5, dir: RIGHT },
       { x: 7, y: 4, dir: DOWN },
     ]);
-    applyExtra(g, g.snakes[0]!, 'heavy');
-    applyExtra(g, g.snakes[1]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[1]!, 'shield');
     step(g, [go, go]);
     step(g, [shoot, go]);
     expect(g.snakes[1]!.alive).toBe(true);
@@ -152,7 +154,7 @@ describe('Projektile', () => {
 
   it('Heavy Shot zerstört Nachbarn, aber keine Arena-Wand', () => {
     const g = game(twoSnakes());
-    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[0]!, 'heavy');
     // Ziel bei (8,5); Nachbarn: (8,4) Spur, (8,6) Arena-Wand, (9,5) Spur
     put(g, 8, 5, CELL_TRAIL, 1);
     put(g, 8, 4, CELL_TRAIL, 1);
@@ -172,7 +174,7 @@ describe('Projektile', () => {
       { x: 9, y: 3, dir: DOWN },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[0]!, 'heavy');
     put(g, 8, 5, CELL_TRAIL, 2);
     step(g, [shoot, go, go]); // Projektil (6,5),(7,5); S1 -> (9,4)
     const ev = step(g, [go, go, go]); // Einschlag (8,5): S1 auf (9,4) ist Nachbar
@@ -185,7 +187,7 @@ describe('Projektile', () => {
 
   it('Heavy-Explosion verschont den Schützen', () => {
     const g = game(twoSnakes());
-    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[0]!, 'heavy');
     put(g, 6, 5, CELL_TRAIL, 1);
     const ev = step(g, [shoot, go]); // Einschlag (6,5) direkt vor dem eigenen Kopf
     expect(ev.explosions).toEqual([{ x: 6, y: 5, owner: 0 }]);
@@ -199,8 +201,8 @@ describe('Projektile', () => {
       { x: 9, y: 3, dir: DOWN },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'heavy');
-    applyExtra(g, g.snakes[1]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[1]!, 'shield');
     put(g, 8, 5, CELL_TRAIL, 2);
     step(g, [shoot, go, go]);
     const ev = step(g, [go, go, go]); // Einschlag (8,5), S1 mit Schild auf (9,4)
@@ -214,7 +216,7 @@ describe('Projektile', () => {
       { x: 9, y: 6, dir: RIGHT },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[0]!, 'heavy');
     step(g, [shoot, go, go]); // Projektil (6,5),(7,5); S1 -> (10,6)
     const ev = step(g, [go, go, go]); // (8,5) frei, (9,5) liegt neben (10,6) → Zündung
     expect(ev.explosions).toEqual([{ x: 9, y: 5, owner: 0 }]);
@@ -229,8 +231,8 @@ describe('Projektile', () => {
       { x: 9, y: 6, dir: RIGHT },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'heavy');
-    applyExtra(g, g.snakes[1]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[1]!, 'shield');
     step(g, [shoot, go, go]);
     const ev = step(g, [go, go, go]);
     expect(ev.explosions).toHaveLength(0);
@@ -244,7 +246,7 @@ describe('Projektile', () => {
       { x: 7, y: 3, dir: DOWN },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[0]!, 'heavy');
     g.snakes[1]!.nitro = g.timing.nitroMax;
     // Projektil fliegt (6,5),(7,5); S1 ist vorher 2 Felder entfernt (kein Zünder) und fährt per
     // Nitro über (7,4) nach (7,5) – genau durch die Bahn.
@@ -266,7 +268,7 @@ describe('Projektile', () => {
 
   it('Triple Shot feuert 3 Projektile hintereinander und durchbricht 3 Wände', () => {
     const g = game(twoSnakes());
-    applyExtra(g, g.snakes[0]!, 'triple');
+    applyItem(g, g.snakes[0]!, 'triple');
     for (const x of [20, 22, 24]) put(g, x, 5, CELL_TRAIL, 1);
     step(g, [shoot, go]);
     step(g, [go, go]);
@@ -298,10 +300,10 @@ describe('Ersatzaktionen (Timeout/Fehler)', () => {
   });
 });
 
-describe('Extras', () => {
+describe('Items', () => {
   it('Schild: durchfahrene Wände werden zerstört, Schlange überlebt', () => {
     const g = game(twoSnakes());
-    applyExtra(g, g.snakes[0]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'shield');
     put(g, 6, 5, CELL_TRAIL, 1);
     const ev = step(g, [go, go]);
     expect(g.snakes[0]!.alive).toBe(true);
@@ -311,7 +313,7 @@ describe('Extras', () => {
 
   it('Schild: Arena-Wand bleibt tödlich', () => {
     const g = game(twoSnakes());
-    applyExtra(g, g.snakes[0]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'shield');
     put(g, 6, 5, CELL_WALL, -1);
     step(g, [go, go]);
     expect(g.snakes[0]!.deathCause).toBe('wall');
@@ -322,7 +324,7 @@ describe('Extras', () => {
       { x: 0, y: 5, dir: LEFT },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'shield');
     step(g, [go, go]);
     expect(g.snakes[0]!.deathCause).toBe('wall');
   });
@@ -335,8 +337,8 @@ describe('Extras', () => {
       ],
       { tickMs: 100 },
     );
-    applyExtra(g, g.snakes[0]!, 'shield');
-    applyExtra(g, g.snakes[1]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'shield');
+    applyItem(g, g.snakes[1]!, 'shield');
     expect(g.snakes[0]!.effects.shield).toBe(60);
     // Im Quadrat fahren: kreuzt die eigene Spur, was nur mit Schild überlebt wird.
     for (let i = 0; i < 60; i++) {
@@ -352,8 +354,8 @@ describe('Extras', () => {
       { x: 5, y: 5, dir: RIGHT },
       { x: 6, y: 5, dir: LEFT },
     ]);
-    applyExtra(g, g.snakes[0]!, 'shield');
-    applyExtra(g, g.snakes[1]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'shield');
+    applyItem(g, g.snakes[1]!, 'shield');
     step(g, [go, go]);
     expect(g.snakes.every((s) => s.alive)).toBe(true);
     expect([g.snakes[0]!.x, g.snakes[1]!.x]).toEqual([6, 5]);
@@ -367,8 +369,8 @@ describe('Extras', () => {
       { x: 7, y: 5, dir: LEFT },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'shield');
-    applyExtra(g, g.snakes[1]!, 'shield');
+    applyItem(g, g.snakes[0]!, 'shield');
+    applyItem(g, g.snakes[1]!, 'shield');
     step(g, [go, go, go]);
     expect(g.snakes.every((s) => s.alive)).toBe(true);
 
@@ -377,67 +379,110 @@ describe('Extras', () => {
       { x: 7, y: 5, dir: LEFT },
       { x: 25, y: 15, dir: UP },
     ]);
-    applyExtra(g2, g2.snakes[0]!, 'shield');
+    applyItem(g2, g2.snakes[0]!, 'shield');
     step(g2, [go, go, go]);
     expect(g2.snakes[0]!.alive).toBe(true);
     expect(g2.snakes[1]!.deathCause).toBe('headon');
   });
 
-  it('gleiche Extras addieren ihre Zeit, verschiedene wirken gleichzeitig', () => {
+  it('gleiche Items addieren ihre Zeit, verschiedene wirken gleichzeitig', () => {
     const g = game(twoSnakes(), { tickMs: 100 });
     const s = g.snakes[0]!;
-    applyExtra(g, s, 'shield');
-    applyExtra(g, s, 'heavy');
+    applyItem(g, s, 'shield');
+    applyItem(g, s, 'heavy');
     step(g, [go, go]);
-    applyExtra(g, s, 'shield');
+    applyItem(g, s, 'shield');
     expect(s.effects.shield).toBe(60 - 1 + 60);
-    expect(s.effects.heavy).toBe(100 - 1);
-    expect(s.stats.extras.shield).toBe(2);
+    expect(s.effects.heavy).toBe(g.timing.heavy - 1);
+    expect(s.stats.items.shield).toBe(2);
+  });
+
+  it('Schuss-Items laufen nur langsam ab, verbrauchen sich aber beim Einsatz', () => {
+    const g = game(twoSnakes(), { tickMs: 100 });
+    const s = g.snakes[0]!;
+    // Ungenutzt halten sie deutlich länger als der Schild
+    expect(g.timing.triple).toBeGreaterThan(g.timing.shield * 5);
+    for (const type of ['triple', 'heavy', 'rapid'] as const) applyItem(g, s, type);
+    expect(itemUsesLeft(g.timing, s.effects, 'triple')).toBe(RULES.tripleUses);
+    expect(itemUsesLeft(g.timing, s.effects, 'heavy')).toBe(RULES.heavyUses);
+    expect(itemUsesLeft(g.timing, s.effects, 'rapid')).toBe(RULES.rapidUses);
+
+    step(g, [shoot, go]); // Salve startet: 1× Triple, 1× Rapid, 1× Heavy
+    expect(itemUsesLeft(g.timing, s.effects, 'triple')).toBe(RULES.tripleUses - 1);
+    expect(itemUsesLeft(g.timing, s.effects, 'rapid')).toBe(RULES.rapidUses - 1);
+    expect(itemUsesLeft(g.timing, s.effects, 'heavy')).toBe(RULES.heavyUses - 1);
+    step(g, [go, go]);
+    step(g, [go, go]); // Rest der Salve: Heavy kostet je Projektil, Triple/Rapid nicht erneut
+    expect(itemUsesLeft(g.timing, s.effects, 'triple')).toBe(RULES.tripleUses - 1);
+    expect(itemUsesLeft(g.timing, s.effects, 'rapid')).toBe(RULES.rapidUses - 1);
+    expect(itemUsesLeft(g.timing, s.effects, 'heavy')).toBe(RULES.heavyUses - 3);
+  });
+
+  it('Triple ist nach seinen Salven aufgebraucht', () => {
+    const g = game(
+      [
+        { x: 1, y: 1, dir: RIGHT },
+        { x: 78, y: 78, dir: UP },
+      ],
+      { width: 80, height: 80, tickMs: 100 },
+    );
+    const s = g.snakes[0]!;
+    applyItem(g, s, 'triple');
+    let salvos = 0;
+    for (let i = 0; i < 400 && s.effects.triple > 0; i++) {
+      const before = s.burstLeft;
+      step(g, [s.shootCooldown === 0 && s.burstLeft === 0 ? shoot : go, go]);
+      if (s.burstLeft > before) salvos++;
+    }
+    expect(s.alive).toBe(true);
+    expect(salvos).toBe(RULES.tripleUses);
+    // Schneller verbraucht als ungenutzt abgelaufen
+    expect(g.tick).toBeLessThan(g.timing.triple / 2);
   });
 
   it('werden eingesammelt', () => {
     const g = game(twoSnakes());
-    g.extras.push({ id: 99, type: 'heavy', x: 7, y: 5, spawnTick: 0, expireTick: 1000 });
+    g.items.push({ id: 99, type: 'heavy', x: 7, y: 5, spawnTick: 0, expireTick: 1000 });
     step(g, [go, go]);
     const ev = step(g, [go, go]);
     expect(ev.pickups).toEqual([{ id: 0, type: 'heavy', x: 7, y: 5 }]);
     expect(g.snakes[0]!.effects.heavy).toBeGreaterThan(0);
-    expect(g.snakes[0]!.stats.extras.heavy).toBe(1);
-    expect(g.extras).toHaveLength(0);
+    expect(g.snakes[0]!.stats.items.heavy).toBe(1);
+    expect(g.items).toHaveLength(0);
   });
 
   it('verfallen nach ihrer Lebensdauer', () => {
     const g = game(twoSnakes());
-    g.extras.push({ id: 99, type: 'triple', x: 20, y: 2, spawnTick: 0, expireTick: 3 });
+    g.items.push({ id: 99, type: 'triple', x: 20, y: 2, spawnTick: 0, expireTick: 3 });
     step(g, [go, go]);
     step(g, [go, go]);
-    expect(g.extras).toHaveLength(1);
+    expect(g.items).toHaveLength(1);
     step(g, [go, go]);
-    expect(g.extras).toHaveLength(0);
+    expect(g.items).toHaveLength(0);
   });
 
   it('erscheinen, wenn aktiviert, und nie, wenn aus', () => {
     const off = game(twoSnakes());
-    expect(off.nextExtraTick).toBe(-1);
+    expect(off.nextItemTick).toBe(-1);
     for (let i = 0; i < 5; i++) step(off, [go, go]);
-    expect(off.extras).toHaveLength(0);
+    expect(off.items).toHaveLength(0);
 
-    const on = game(twoSnakes(), { extras: 'frequent' });
-    expect(on.nextExtraTick).toBeGreaterThan(0);
-    on.nextExtraTick = 1;
+    const on = game(twoSnakes(), { items: 'frequent' });
+    expect(on.nextItemTick).toBeGreaterThan(0);
+    on.nextItemTick = 1;
     step(on, [go, go]);
-    expect(on.extras).toHaveLength(1);
-    const e = on.extras[0]!;
+    expect(on.items).toHaveLength(1);
+    const e = on.items[0]!;
     expect(kindAt(on, e.x, e.y)).toBe(CELL_EMPTY);
-    expect(e.expireTick - e.spawnTick).toBe(on.timing.extraLifetime);
-    expect(on.nextExtraTick).toBeGreaterThan(1);
+    expect(e.expireTick - e.spawnTick).toBe(on.timing.itemLifetime);
+    expect(on.nextItemTick).toBeGreaterThan(1);
   });
 });
 
 describe('Sudden Death', () => {
   it('schließt ab der Startzeit Ring für Ring und tötet Schlangen darin', () => {
     const g = createGame(
-      { width: 30, height: 20, extras: 'off', tickMs: 100, suddenDeath: { enabled: true, startSeconds: 60 } },
+      { width: 30, height: 20, items: 'off', tickMs: 100, suddenDeath: { enabled: true, startSeconds: 60 } },
       players(2),
       1,
       [
@@ -461,7 +506,7 @@ describe('Sudden Death', () => {
 
   it('macht den Außenring zur Wand und tötet Schlangen im Ring', () => {
     const g = createGame(
-      { width: 30, height: 20, extras: 'off', tickMs: 100, suddenDeath: { enabled: true, startSeconds: 60 } },
+      { width: 30, height: 20, items: 'off', tickMs: 100, suddenDeath: { enabled: true, startSeconds: 60 } },
       players(2),
       1,
       [
@@ -479,7 +524,7 @@ describe('Sudden Death', () => {
     expect(g.snakes[1]!.alive).toBe(true);
 
     const g2 = createGame(
-      { width: 30, height: 20, extras: 'off', tickMs: 100, suddenDeath: { enabled: true, startSeconds: 60 } },
+      { width: 30, height: 20, items: 'off', tickMs: 100, suddenDeath: { enabled: true, startSeconds: 60 } },
       players(2),
       1,
       [
@@ -557,7 +602,7 @@ describe('Durchlässige Ränder', () => {
       { x: 3, y: 5, dir: LEFT },
       { x: 15, y: 15, dir: UP },
     ]);
-    applyExtra(g, g.snakes[0]!, 'heavy');
+    applyItem(g, g.snakes[0]!, 'heavy');
     put(g, 1, 5, CELL_TRAIL, 1);
     put(g, 29, 5, CELL_TRAIL, 1); // Nachbar über den Rand
     step(g, [shoot, go]); // Projektil (2,5) -> (1,5): Treffer
@@ -568,7 +613,7 @@ describe('Durchlässige Ränder', () => {
       { x: 2, y: 5, dir: LEFT },
       { x: 15, y: 15, dir: UP },
     ]);
-    applyExtra(g2, g2.snakes[0]!, 'heavy');
+    applyItem(g2, g2.snakes[0]!, 'heavy');
     put(g2, 0, 5, CELL_TRAIL, 1);
     put(g2, 29, 5, CELL_TRAIL, 1);
     step(g2, [shoot, { turn: 1, shoot: false }]); // trifft (0,5), Explosion erfasst (29,5)
@@ -592,12 +637,12 @@ describe('Rapid Fire', () => {
     ];
     const normal = game(spawns, { height: 60 });
     const rapid = game(spawns, { height: 60 });
-    applyExtra(rapid, rapid.snakes[0]!, 'rapid');
+    applyItem(rapid, rapid.snakes[0]!, 'rapid');
     expect(rapid.timing.rapidCooldown).toBe(Math.max(1, Math.round(rapid.timing.shootCooldown / 3)));
     const n = shotsIn(normal, 30);
     const r = shotsIn(rapid, 30);
     expect(r).toBeGreaterThanOrEqual(n * 2.5);
-    expect(rapid.snakes[0]!.stats.extras.rapid).toBe(1);
+    expect(rapid.snakes[0]!.stats.items.rapid).toBe(1);
   });
 
   it('läuft ab und kürzt eine laufende Nachladezeit sofort', () => {
@@ -607,7 +652,7 @@ describe('Rapid Fire', () => {
     ], { height: 60 });
     step(g, [shoot, go]);
     expect(g.snakes[0]!.shootCooldown).toBe(g.timing.shootCooldown);
-    applyExtra(g, g.snakes[0]!, 'rapid');
+    applyItem(g, g.snakes[0]!, 'rapid');
     expect(g.snakes[0]!.shootCooldown).toBe(g.timing.rapidCooldown);
     const before = g.snakes[0]!.effects.rapid;
     for (let t = 0; t < 5; t++) step(g, [go, go]);

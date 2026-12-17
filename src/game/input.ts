@@ -42,7 +42,7 @@ export const SPLIT_KEYS: readonly [KeyMap, KeyMap] = [
 ];
 
 /** Tastendruck, wie er im Mehrspieler-Modus an den Host geschickt wird (`up`: losgelassen). */
-export type KeyEvent = { k: 'dir'; d: Dir; r?: boolean; up?: boolean } | { k: 'shoot' };
+export type KeyEvent = { k: 'dir'; d: Dir; r?: boolean; up?: boolean } | { k: 'shoot'; up?: boolean };
 
 /**
  * Übersetzt einen Tastatur-Event (keydown bzw. keyup) in ein `KeyEvent` (oder `null`, wenn es keine
@@ -55,8 +55,10 @@ export function toKeyEvent(e: KeyboardEvent): KeyEvent | null {
     if (up) return { k: 'dir', d: dir, up: true };
     return { k: 'dir', d: dir, r: e.repeat || undefined };
   }
-  if (up) return null;
-  if (SOLO_SHOOT.includes(e.code)) return { k: 'shoot' };
+  if (SOLO_SHOOT.includes(e.code)) {
+    if (up) return { k: 'shoot', up: true };
+    return e.repeat ? null : { k: 'shoot' };
+  }
   return null;
 }
 
@@ -76,10 +78,15 @@ interface HeldDir {
  * Nitro: Solange die Taste der aktuellen Fahrtrichtung gehalten wird, läuft Nitro (und Ladung ist
  * da) – auch ein kurzer Druck zwischen zwei Ticks zündet für mindestens einen Tick. Wird mit einer
  * Taste abgebogen, zündet Nitro erst, wenn sie danach weiter gehalten wird ({@link NITRO_HOLD_MS}).
+ *
+ * Schießen: Jeder Druck gibt einen Schuss ab; eine gehaltene Schusstaste schießt automatisch weiter,
+ * sobald die Kanone nachgeladen hat (Dauerfeuer).
  */
 export class KeyboardInput {
   private queue: Dir[] = [];
   private shootQueued = false;
+  /** Gehaltene Schusstasten (für Dauerfeuer). */
+  private shootHeld = new Set<string>();
   /** Gehaltene Richtungstasten (nach `KeyboardEvent.code` bzw. `net<Richtung>`). */
   private held = new Map<string, HeldDir>();
   /** Nitro wurde seit dem letzten Tick in Fahrtrichtung gedrückt (auch wenn schon wieder losgelassen). */
@@ -103,7 +110,7 @@ export class KeyboardInput {
       return true;
     }
     if (this.keys.shoot.includes(e.code)) {
-      this.pressShoot();
+      if (!e.repeat) this.pressShoot(e.code);
       return true;
     }
     return false;
@@ -111,13 +118,23 @@ export class KeyboardInput {
 
   /** Losgelassene Taste; gibt `true` zurück, wenn sie zur Steuerung gehört. */
   handleKeyUp(e: KeyboardEvent): boolean {
+    if (this.keys.shoot.includes(e.code)) {
+      this.releaseShoot(e.code);
+      return true;
+    }
     if (this.keys.dirs[e.code] === undefined) return false;
     this.releaseDir(e.code);
     return true;
   }
 
-  pressShoot(): void {
+  /** Schusstaste `key` gedrückt: ein Schuss, weitere, solange sie gehalten wird. */
+  pressShoot(key = 'shoot'): void {
     this.shootQueued = true;
+    this.shootHeld.add(key);
+  }
+
+  releaseShoot(key = 'shoot'): void {
+    this.shootHeld.delete(key);
   }
 
   /** Richtungstaste `key` gedrückt: lenkt und merkt sie sich fürs Nitro. */
@@ -141,6 +158,7 @@ export class KeyboardInput {
   /** Alle Tasten loslassen (z. B. wenn das Fenster den Fokus verliert oder pausiert wird). */
   releaseKeys(): void {
     this.held.clear();
+    this.shootHeld.clear();
     this.nitroBlocked = false;
   }
 
@@ -161,7 +179,7 @@ export class KeyboardInput {
 
   /** Aktion für den nächsten Tick (verbraucht gepufferte Eingaben). */
   nextAction(dir: Dir, nitroActive = false): Action {
-    const shoot = this.shootQueued;
+    const shoot = this.shootQueued || this.shootHeld.size > 0;
     this.shootQueued = false;
     const held = this.nitroHeld(dir);
     if (!held) this.nitroBlocked = false;
@@ -180,7 +198,10 @@ export class KeyboardInput {
 
   /** Wendet ein (z. B. über das Netz empfangenes) `KeyEvent` an. */
   apply(ev: KeyEvent): void {
-    if (ev.k === 'shoot') this.pressShoot();
+    if (ev.k === 'shoot') {
+      if (ev.up === true) this.releaseShoot('net');
+      else this.pressShoot('net');
+    }
     else if (ev.k === 'dir' && ev.d >= 0 && ev.d <= 3) {
       if (ev.up === true) this.releaseDir(`net${ev.d}`);
       else if (ev.r !== true) this.holdDir(`net${ev.d}`, ev.d);
@@ -190,6 +211,7 @@ export class KeyboardInput {
   reset(): void {
     this.queue = [];
     this.shootQueued = false;
+    this.shootHeld.clear();
     this.held.clear();
     this.nitroTapped = false;
     this.wasActive = false;

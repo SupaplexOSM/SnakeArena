@@ -1,4 +1,4 @@
-import type { ExtraType } from '../engine';
+import type { ItemType } from '../engine';
 import { getPrefs } from '../ui/storage';
 
 /**
@@ -130,7 +130,7 @@ class Sfx {
     }
   }
 
-  pickup(type: ExtraType, vol = 1): void {
+  pickup(type: ItemType, vol = 1): void {
     const ctx = this.ready(`pickup-${type}`, 60);
     if (!ctx) return;
     const base = type === 'shield' ? 523 : type === 'heavy' ? 392 : 659;

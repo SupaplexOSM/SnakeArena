@@ -24,6 +24,8 @@ interface Tracker {
   /** Zurückgelegte Felder je Projektil (id) beim vorigen bzw. aktuellen Tick. */
   prevTraveled: Map<number, number>;
   curTraveled: Map<number, number>;
+  /** Rückwärts abspielen: der Schritt prev → cur läuft rückwärts ab (Kopf zieht sich zurück). */
+  reverse?: boolean;
 }
 
 export interface HeadMotion {
@@ -68,6 +70,7 @@ function observe(state: GameState, at: number, interval?: number): Tracker {
     t.prevTraveled = single ? t.curTraveled : tr;
     t.curTraveled = tr;
     t.tick = state.tick;
+    t.reverse = false;
     if (interval !== undefined) t.interval = interval;
     // Timer- und Frame-Schwankungen ausgleichen: Der Tick „gilt“ zum erwarteten Zeitpunkt,
     // der nur langsam zum gemessenen nachgeführt wird. Bei größeren Abweichungen (Pause,
@@ -85,16 +88,37 @@ export function markTick(state: GameState, intervalMs: number): void {
 }
 
 /**
+ * Rückwärts abspielen: `state` (Tick n) wird gezeigt, während der Schritt von `before` (Tick n-1)
+ * nach n innerhalb von `intervalMs` rückwärts abläuft – Köpfe und Projektile gleiten zurück, die
+ * Spur schrumpft mit. Am Ende sieht es aus wie Tick n-1 (dann folgt der nächste Rückschritt).
+ */
+export function markReverseTick(state: GameState, before: GameState, intervalMs: number): void {
+  trackers.set(state, {
+    tick: state.tick,
+    at: performance.now(),
+    interval: intervalMs,
+    prev: heads(before),
+    cur: heads(state),
+    prevTraveled: traveled(before),
+    curTraveled: traveled(state),
+    reverse: true,
+  });
+}
+
+/**
  * Aktuellen Tick sofort als abgeschlossen zeigen (kein Hingleiten), z. B. nach einem
  * Einzelschritt. Der nächste normale Tick synchronisiert die Zeitachse neu.
  */
 export function settleMotion(state: GameState): void {
-  observe(state, performance.now()).at = -1e9;
+  const t = observe(state, performance.now());
+  t.at = -1e9;
+  t.reverse = false;
 }
 
 /** Anteil (0 … 1) der laufenden Tick-Dauer, der zum Zeitpunkt `now` vergangen ist. */
 function progress(t: Tracker, now: number): number {
-  return Math.min(1, Math.max(0, (now - t.at) / Math.max(1, t.interval)));
+  const p = Math.min(1, Math.max(0, (now - t.at) / Math.max(1, t.interval)));
+  return t.reverse ? 1 - p : p;
 }
 
 /**

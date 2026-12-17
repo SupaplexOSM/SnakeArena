@@ -5,14 +5,14 @@ import {
   DX,
   DY,
   suddenDeathInfo,
-  type ExtraItem,
+  type Item,
   type GameState,
   type Projectile,
   type SnakeState,
 } from '../engine';
 import { mix, rgba } from '../ui/colors';
 import type { Camera } from './camera';
-import { EXTRA_COLORS } from './fx';
+import { ITEM_COLORS } from './fx';
 import { headMotion, projectileMotion, type HeadMotion } from './motion';
 import { Particles } from './particles';
 
@@ -397,7 +397,7 @@ export class Renderer {
     }
 
     this.drawSuddenDeathWarning(state, px, py, opts.time);
-    for (const extra of state.extras) this.drawExtra(state, extra, px, py, s, opts.time);
+    for (const item of state.items) this.drawItem(state, item, px, py, s, opts.time);
     for (const p of state.projectiles) this.drawProjectile(state, p, ox, oy, s, opts.time);
 
     // Köpfe und Effekte
@@ -572,30 +572,30 @@ export class Renderer {
     rect(w - 1 - k, k, w - 1 - k, h - 1 - k);
   }
 
-  private drawExtra(
+  private drawItem(
     state: GameState,
-    extra: ExtraItem,
+    item: Item,
     px: (x: number) => number,
     py: (y: number) => number,
     s: number,
     time: number,
   ): void {
-    const remaining = extra.expireTick - state.tick;
-    const blink = state.timing.extraBlink;
+    const remaining = item.expireTick - state.tick;
+    const blink = state.timing.itemBlink;
     if (remaining <= blink) {
       // Gleichmäßiges Blinken; in der zweiten Hälfte der Blinkzeit doppelt so schnell.
       const period = remaining > blink / 2 ? 500 : 250;
       if (time % period >= period / 2) return;
     }
     const c = this.sctx;
-    const pulse = 0.5 + 0.5 * Math.sin(time / 180 + extra.id);
+    const pulse = 0.5 + 0.5 * Math.sin(time / 180 + item.id);
     const size = s * (1.15 + 0.1 * pulse);
-    const cx = (px(extra.x) + px(extra.x + 1)) / 2;
-    const cy = (py(extra.y) + py(extra.y + 1)) / 2;
+    const cx = (px(item.x) + px(item.x + 1)) / 2;
+    const cy = (py(item.y) + py(item.y + 1)) / 2;
     const x0 = Math.round(cx - size / 2);
     const y0 = Math.round(cy - size / 2);
     const sz = Math.round(size);
-    drawExtraIcon(c, extra.type, x0, y0, sz);
+    drawItemIcon(c, item.type, x0, y0, sz);
   }
 
   private drawProjectile(state: GameState, p: Projectile, ox: number, oy: number, s: number, time: number): void {
@@ -668,10 +668,10 @@ export class Renderer {
     }
 
     const rings: [number, number, string][] = [];
-    if (fx.shield > 0) rings.push([fx.shield, t.shield, EXTRA_COLORS.shield]);
-    if (fx.heavy > 0) rings.push([fx.heavy, t.heavy, EXTRA_COLORS.heavy]);
-    if (fx.triple > 0) rings.push([fx.triple, t.triple, EXTRA_COLORS.triple]);
-    if (fx.rapid > 0) rings.push([fx.rapid, t.rapid, EXTRA_COLORS.rapid]);
+    if (fx.shield > 0) rings.push([fx.shield, t.shield, ITEM_COLORS.shield]);
+    if (fx.heavy > 0) rings.push([fx.heavy, t.heavy, ITEM_COLORS.heavy]);
+    if (fx.triple > 0) rings.push([fx.triple, t.triple, ITEM_COLORS.triple]);
+    if (fx.rapid > 0) rings.push([fx.rapid, t.rapid, ITEM_COLORS.rapid]);
     const lw = Math.max(1.5, s * 0.16);
     rings.forEach(([left, total, color], k) => {
       // In den letzten 2 Sekunden blinkt der Ring.
@@ -685,7 +685,7 @@ export class Renderer {
       c.stroke();
       c.strokeStyle = color;
       c.beginPath();
-      // Bei gestapelten Extras kann die Restzeit länger als eine Einzeldauer sein.
+      // Bei gestapelten Items kann die Restzeit länger als eine Einzeldauer sein.
       c.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, left / total));
       c.stroke();
     });
@@ -708,9 +708,9 @@ export class Renderer {
   }
 }
 
-/** Pixel-Symbol eines Extras (8×8-Raster) in ein Quadrat der Größe `sz` zeichnen. */
-export function drawExtraIcon(c: CanvasRenderingContext2D, type: ExtraItem['type'], x0: number, y0: number, sz: number): void {
-  const color = EXTRA_COLORS[type];
+/** Pixel-Symbol eines Items (8×8-Raster) in ein Quadrat der Größe `sz` zeichnen. */
+export function drawItemIcon(c: CanvasRenderingContext2D, type: Item['type'], x0: number, y0: number, sz: number): void {
+  const color = ITEM_COLORS[type];
   const u = sz / 8;
   c.fillStyle = '#05010d';
   c.fillRect(x0, y0, sz, sz);

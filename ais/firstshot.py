@@ -14,10 +14,10 @@ Strategie in Kürze:
    (mit Triple Shot auch mehrere Wände hintereinander).
 4. **Heavy Shot als Waffe:** Ist ein ungeschützter Gegnerkopf in der Schusslinie oder direkt daneben
    (das Projektil zündet neben Köpfen, die Explosion ist tödlich), wird gefeuert.
-5. **Extras:** Erreichbare Extras, die FirstShot vor allen anderen erreicht, ziehen an.
+5. **Items:** Erreichbare Items, die FirstShot vor allen anderen erreicht, ziehen an.
 6. **Nitro:** Jede Richtung wird auch mit Nitro (zwei Felder weit) bewertet. Weil Nitro knapp
    ist, lohnt es sich nur bei deutlichem Vorteil – etwa um einem Gegner zuvorzukommen und ihm
-   den Weg abzuschneiden, ein Extra zuerst zu erreichen oder einer Falle zu entkommen.
+   den Weg abzuschneiden, ein Item zuerst zu erreichen oder einer Falle zu entkommen.
 """
 
 from snake_arena import (
@@ -33,7 +33,7 @@ from snake_arena import (
 
 SPACE_LIMIT = 260  # Flood-Fill-Obergrenze (Rechenzeit sparen)
 TERRITORY_DEPTH = 14  # Tiefe der Voronoi-Suche
-EXTRA_VALUE = {"shield": 45, "heavy": 40, "triple": 30}
+ITEM_VALUE = {"shield": 45, "heavy": 40, "triple": 30}
 TOUCH_BONUS = 3  # Felder an Hindernissen bevorzugen – spart Platz (wie Hugger)
 NITRO_START_COST = 30  # Nitro einschalten muss sich lohnen
 NITRO_KEEP_COST = 5  # laufendes Nitro weiterzunutzen kostet weniger
@@ -143,9 +143,9 @@ class FirstShot(Bot):
         if sd.enabled and sd.next_ring_tick - state.tick < 150:
             score += state.ring_of(x, y) * 3  # rechtzeitig zur Mitte
 
-        # Extras
-        if state.extras:
-            score += self._extra_bonus(state, pos)
+        # Items
+        if state.items:
+            score += self._item_bonus(state, pos)
 
         if turn == STRAIGHT:
             score += 2
@@ -200,22 +200,22 @@ class FirstShot(Bot):
                     threats[p] = threats.get(p, 0) + 1200
         return threats
 
-    def _extra_bonus(self, state, pos):
+    def _item_bonus(self, state, pos):
         best = 0.0
         opponents = state.opponents
-        for extra in state.extras:
-            d = manhattan(pos, extra.pos)
-            if d > 25 or d >= extra.ttl:
+        for item in state.items:
+            d = manhattan(pos, item.pos)
+            if d > 25 or d >= item.ttl:
                 continue
-            if any(manhattan(o.head, extra.pos) < d for o in opponents):
+            if any(manhattan(o.head, item.pos) < d for o in opponents):
                 continue
-            value = EXTRA_VALUE.get(extra.type, 20) * (1 - d / 26)
+            value = ITEM_VALUE.get(item.type, 20) * (1 - d / 26)
             best = max(best, value)
         if best > 0:
             # Prüfen, ob die Richtung tatsächlich näher heranführt
             dm = state.distance_map(pos, max_dist=25)
-            for extra in state.extras:
-                if dm[extra.pos] < 0 and manhattan(pos, extra.pos) > 1:
+            for item in state.items:
+                if dm[item.pos] < 0 and manhattan(pos, item.pos) > 1:
                     best *= 0.6
         return best
 

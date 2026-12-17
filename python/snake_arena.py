@@ -37,7 +37,7 @@ __all__ = [
     "TURN_LEFT", "STRAIGHT", "TURN_RIGHT", "LEFT_TURN", "RIGHT_TURN",
     "EMPTY", "WALL", "TRAIL",
     "Action", "Bot", "GameInfo", "GameState", "Snake", "Effects",
-    "Projectile", "Extra", "SuddenDeath", "DistanceMap", "Regions",
+    "Projectile", "Item", "SuddenDeath", "DistanceMap", "Regions",
     "turn_dir", "opposite", "step_pos", "manhattan", "turn_towards", "normalize_action",
 ]
 
@@ -172,7 +172,11 @@ def normalize_action(value) -> Action:
 
 @dataclass(frozen=True)
 class Effects:
-    """Aktive Extras: verbleibende Ticks."""
+    """
+    Aktive Items: verbleibendes Budget in Ticks (0 = inaktiv). Es sinkt um 1 pro Tick; Triple,
+    Heavy und Rapid sinken zusätzlich bei jedem Einsatz um ``timing["tripleCost"]`` usw. –
+    ``Snake.item_uses()`` rechnet das in verbleibende Einsätze um.
+    """
 
     triple: int = 0
     shield: int = 0
@@ -212,7 +216,7 @@ class Projectile:
 
 
 @dataclass(frozen=True)
-class Extra:
+class Item:
     id: int
     type: str  # "triple" | "shield" | "heavy" | "rapid"
     x: int
@@ -222,6 +226,10 @@ class Extra:
     @property
     def pos(self) -> Pos:
         return (self.x, self.y)
+
+
+#: Veralteter Name von ``Item`` (Items hießen früher „Extras“).
+Extra = Item
 
 
 @dataclass(frozen=True)
@@ -273,6 +281,13 @@ class Snake:
     def nitro_max(self) -> float:
         """Voller Nitro-Speicher in Ticks."""
         return float(self._state.timing.get("nitroMax", 0)) if self._state.timing else 0.0
+
+    def item_uses(self, kind: str) -> int:
+        """Verbleibende Einsätze eines Schuss-Items: Salven (``"triple"``), Heavy-Projektile
+        (``"heavy"``) bzw. Schüsse mit kurzer Nachladezeit (``"rapid"``)."""
+        left = getattr(self.effects, kind)
+        cost = int(self._state.timing.get(kind + "Cost", 1)) if self._state.timing else 1
+        return -(-left // max(1, cost))
 
     @property
     def can_nitro(self) -> bool:
@@ -454,12 +469,17 @@ class GameState:
         self.my_id = me_id
         self.snakes: list = [Snake(s, self, me_id) for s in raw["snakes"]]
         self.projectiles: list = [Projectile(**p) for p in raw["projectiles"]]
-        self.extras: list = [Extra(**e) for e in raw["extras"]]
+        self.items: list = [Item(**e) for e in raw["items"]]
         self.sudden_death = SuddenDeath(**raw["sudden_death"])
         self._heads: Optional[dict] = None
         self._segments: Optional[dict] = None
         self._regions: Optional[Regions] = None
         self._nb = _neighbor_table(self.width, self.height, self.wrap)
+
+    @property
+    def extras(self) -> list:
+        """Veralteter Name von ``items`` (Items hießen früher „Extras“)."""
+        return self.items
 
     # --- Schlangen ---------------------------------------------------------
 

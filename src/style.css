@@ -576,7 +576,7 @@ input[type='checkbox']:focus-visible,
   }
 }
 
-/* ---------- HUD: Schuss, Extras, Sudden Death ---------- */
+/* ---------- HUD: Schuss, Items, Sudden Death ---------- */
 .shotbar {
   display: inline-block;
   width: 48px;
@@ -1118,6 +1118,51 @@ input[type='checkbox']:focus-visible,
   color: var(--text);
   border-color: var(--muted);
 }
+/* Symbol-Knöpfe (Laufwerk, Datei) */
+.seg-btn.icon-btn {
+  padding: 4px 6px;
+  line-height: 0;
+  font-size: 11px;
+}
+.icon-btn .icon {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  shape-rendering: crispEdges;
+}
+.seg-btn.icon-btn.id-btn {
+  line-height: 14px;
+  min-width: 30px;
+}
+.seg-btn.active {
+  color: #000;
+  background: var(--magenta);
+  border-color: var(--magenta);
+}
+.seg-btn.active:hover,
+.seg-btn.active:focus-visible {
+  color: #000;
+  background: var(--yellow);
+  border-color: var(--yellow);
+}
+.transport {
+  display: inline-flex;
+}
+/* Knöpfe teilen sich die Trennlinie (überlappen um eine Rahmenbreite); der hervorgehobene liegt
+   oben, damit sein Rahmen rundum vollständig sichtbar ist */
+.transport > .seg-btn {
+  position: relative;
+}
+.transport > .seg-btn + .seg-btn {
+  margin-left: -2px;
+}
+.transport > .seg-btn.active {
+  z-index: 1;
+}
+.transport > .seg-btn:hover:not(:disabled),
+.transport > .seg-btn:focus-visible {
+  z-index: 2;
+}
 .seg-btn.danger:hover {
   color: #ff3b3b;
   border-color: #ff3b3b;
@@ -1131,24 +1176,165 @@ input[type='checkbox']:focus-visible,
 }
 
 /* ---------- KI-Arena ---------- */
+.arena-hud {
+  gap: 10px;
+  padding: 8px 12px;
+}
 .arena-hud .hud-stats {
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+.arena-hud .hud-right {
+  margin-left: auto;
+}
+.arena-hud .segmented .seg {
+  padding: 6px 6px;
+}
+.arena-hud .hud-title {
+  margin-right: 0;
 }
 .arena-local {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
 }
-.dual-range {
+.arena-local .value {
+  /* Platz für die längste Angabe („12–16“), damit der Regler nicht wandert */
+  width: 5ch;
+  text-align: left;
+  white-space: nowrap;
+}
+/* „Jede KI / nur einmal“: zwei feste Zeilen, damit die Leiste in eine Reihe passt */
+.arena-local .check {
+  line-height: 1.5;
+  gap: 5px;
+  margin-left: 4px;
+}
+.check-lines {
   display: inline-flex;
   flex-direction: column;
-  gap: 2px;
+  white-space: nowrap;
+}
+/*
+ * Ein Regler mit zwei Knöpfen, im Stil der übrigen (nativen, magentafarbenen) Regler: abgerundete
+ * Spur, Bereich zwischen den Knöpfen magenta, runde Knöpfe. Technisch zwei übereinanderliegende
+ * Regler, von denen nur die Knöpfe greifbar sind.
+ */
+.dual-range {
+  --thumb: 16px;
+  position: relative;
+  width: 90px;
+  height: var(--thumb);
+}
+.dual-range::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - 3px);
+  height: 6px;
+  border-radius: 3px;
+  background: #3a3646;
+  box-shadow: inset 0 0 0 1px #8a8496;
+}
+.dual-fill {
+  position: absolute;
+  top: calc(50% - 3px);
+  height: 6px;
+  /* Knopfmitten liegen zwischen thumb/2 und 100% - thumb/2 – wie beim nativen Regler */
+  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--lo, 0));
+  width: calc((100% - var(--thumb)) * (var(--hi, 1) - var(--lo, 0)));
+  background: var(--magenta);
+  pointer-events: none;
+}
+.dual-range:hover,
+.dual-range:has(input:focus-visible) {
+  outline: 2px solid var(--yellow);
+  outline-offset: 2px;
 }
 .dual-range input[type='range'] {
-  width: 120px;
-  height: 12px;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: var(--thumb);
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: none;
+}
+.dual-range input[type='range']:hover:not(:disabled),
+.dual-range input[type='range']:focus-visible {
+  outline: none;
+}
+.dual-range input[type='range']::-webkit-slider-runnable-track {
+  background: transparent;
+  height: var(--thumb);
+}
+.dual-range input[type='range']::-moz-range-track {
+  background: transparent;
+}
+.dual-range input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  pointer-events: auto;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: var(--magenta);
+  border: 0;
+  cursor: pointer;
+}
+.dual-range input[type='range']::-moz-range-thumb {
+  pointer-events: auto;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: var(--magenta);
+  border: 0;
+  cursor: pointer;
+}
+/* Fortschrittsbalken unter dem Spielfeld */
+.arena-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-top: 2px solid rgba(0, 229, 255, 0.2);
+  background: rgba(5, 1, 13, 0.9);
+  font-size: 9px;
+}
+.arena-progress input.progress {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+.arena-progress input.progress:hover:not(:disabled) {
+  outline: none;
+}
+.progress-time {
+  color: var(--text);
+  min-width: 5ch;
+  text-align: center;
+}
+.info-id {
+  pointer-events: auto;
+  user-select: all;
+  cursor: copy;
+  color: var(--text);
+}
+.info-id:hover {
+  color: var(--yellow);
+}
+.arena-toast {
+  position: absolute;
+  top: 30px;
+  left: 12px;
+  font-size: 8px;
+  color: #000;
+  background: var(--yellow);
+  padding: 4px 8px;
+  pointer-events: none;
 }
 .check {
   display: inline-flex;
@@ -1218,6 +1404,12 @@ input[type='checkbox']:focus-visible,
 }
 .arena-results {
   min-width: 320px;
+}
+.arena-next {
+  text-align: center;
+  color: var(--muted);
+  font-size: 9px;
+  margin: 18px 0 4px;
 }
 
 /* ---------- Statistik ---------- */
@@ -1811,14 +2003,14 @@ input[type='checkbox']:focus-visible,
   color: var(--cyan);
   white-space: nowrap;
 }
-.help-extra {
+.help-item {
   display: grid;
   grid-template-columns: 40px 1fr;
   gap: 12px;
   align-items: start;
   margin: 10px 0;
 }
-.help-extra strong {
+.help-item strong {
   font-weight: normal;
   font-size: 10px;
 }

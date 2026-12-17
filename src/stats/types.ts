@@ -1,4 +1,4 @@
-import type { DeathCause, ExtraType, GameConfig } from '../engine';
+import type { DeathCause, ItemType, GameConfig } from '../engine';
 
 /** Ergebnis einer Schlange in einem Spiel. */
 export interface PlayerRecord {
@@ -29,7 +29,7 @@ export interface PlayerRecord {
   /** Theoretisch nutzbares Nitro in Ticks: voller Startspeicher + Nachladen während der Lebenszeit. */
   nitroPotential?: number;
   segmentsDestroyed: number;
-  extras: Record<ExtraType, number>;
+  items: Record<ItemType, number>;
   /** Laufzeitfehler der KI (ältere Daten zählen Zeitüberschreitungen mit). */
   errors: number;
   /** Ticks ohne rechtzeitige Antwort der KI (Ersatz: geradeaus); fehlt in älteren Daten. */

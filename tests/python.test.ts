@@ -21,7 +21,7 @@ describe('Python-API', () => {
 
 describe('Protokoll', () => {
   it('kodiert Zellen wie dokumentiert', () => {
-    const g = createGame({ width: 20, height: 15, extras: 'off' }, [
+    const g = createGame({ width: 20, height: 15, items: 'off' }, [
       { name: 'A', color: '#fff', kind: 'ai' },
       { name: 'B', color: '#fff', kind: 'ai' },
     ], 1);
@@ -53,7 +53,7 @@ describe('Headless-Spiele mit allen KIs', () => {
     for (let seed = 1; seed <= 3; seed++) {
       const res = await playHeadless(
         py,
-        { width: 48, height: 36, extras: 'frequent', suddenDeath: { enabled: true, startSeconds: 60 } },
+        { width: 48, height: 36, items: 'frequent', suddenDeath: { enabled: true, startSeconds: 60 } },
         [...allAis, 'claudopus'].map((aiId) => ({ aiId })),
         seed,
       );
@@ -67,7 +67,7 @@ describe('Headless-Spiele mit allen KIs', () => {
   }, 120_000);
 
   it('Replays: gleicher Seed + aufgezeichnete Aktionen ergeben dasselbe Spiel', async () => {
-    const config = { width: 40, height: 30, extras: 'frequent' as const };
+    const config = { width: 40, height: 30, items: 'frequent' as const };
     const res = await playHeadless(py, config, [{ aiId: 'claudopus' }, { aiId: 'wanderer' }], 42);
     const replay = createGame(
       config,

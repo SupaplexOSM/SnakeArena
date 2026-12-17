@@ -45,7 +45,7 @@ export const menuScreen: Screen = (root: HTMLElement, nav: Nav) => {
         h('h1', { class: 'title' }, h('span', { class: 'title-snake' }, 'SNAKE'), h('span', { class: 'title-arena' }, 'ARENA')),
         h('p', { class: 'blink press-start' }, 'PRESS ENTER'),
         menu,
-        h('p', { class: 'footer' }, 'v0.4.5'),
+        h('p', { class: 'footer' }, 'v0.5'),
       ),
     ),
   );
@@ -65,7 +65,7 @@ export const menuScreen: Screen = (root: HTMLElement, nav: Nav) => {
     const seed = randomSeed();
     const n = 4 + Math.floor(Math.random() * 4);
     const g = createGame(
-      { width: 72, height: 44, spawnMode: 'random', extras: 'frequent', tickMs: 70, suddenDeath: { enabled: true, startSeconds: 60 } },
+      { width: 72, height: 44, spawnMode: 'random', items: 'frequent', tickMs: 70, suddenDeath: { enabled: true, startSeconds: 60 } },
       Array.from({ length: n }, (_, i) => ({ name: `BOT${i + 1}`, color: SNAKE_COLORS[(i * 3) % 16]!, kind: 'ai' as const })),
       seed,
     );

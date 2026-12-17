@@ -1,18 +1,18 @@
-import type { ExtraType } from '../../engine';
-import { EXTRA_COLORS } from '../../render/fx';
-import { drawExtraIcon } from '../../render/renderer';
+import { RULES, type ItemType } from '../../engine';
+import { ITEM_COLORS } from '../../render/fx';
+import { drawItemIcon } from '../../render/renderer';
 import { h } from '../dom';
 import { enableKeyNav } from '../keyNav';
 import type { Nav, Screen } from '../nav';
 import { menuScreen } from './menu';
 
-function icon(type: ExtraType): HTMLCanvasElement {
+function icon(type: ItemType): HTMLCanvasElement {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const size = 32;
   const canvas: HTMLCanvasElement = h('canvas', { class: 'help-icon', width: size * dpr, height: size * dpr });
   canvas.style.width = canvas.style.height = `${size}px`;
   const c = canvas.getContext('2d');
-  if (c) drawExtraIcon(c, type, 0, 0, size * dpr);
+  if (c) drawItemIcon(c, type, 0, 0, size * dpr);
   return canvas;
 }
 
@@ -21,10 +21,10 @@ const KI_DOCS_URL = 'https://github.com/SupaplexOSM/SnakeArena/blob/main/docs/KI
 
 const keyRow = (keys: string, what: string) => h('tr', {}, h('td', { class: 'help-key' }, keys), h('td', {}, what));
 
-/** Anleitung: Ziel, Steuerung, Schießen, Nitro, Extras, Sudden Death, Modi, eigene KI. */
+/** Anleitung: Ziel, Steuerung, Schießen, Nitro, Items, Sudden Death, Modi, eigene KI. */
 export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
-  const extra = (type: ExtraType, name: string, text: string) =>
-    h('div', { class: 'help-extra' }, icon(type), h('div', {}, h('strong', { style: { color: EXTRA_COLORS[type] } }, name), h('p', {}, text)));
+  const item = (type: ItemType, name: string, text: string) =>
+    h('div', { class: 'help-item' }, icon(type), h('div', {}, h('strong', { style: { color: ITEM_COLORS[type] } }, name), h('p', {}, text)));
 
   const back = h('button', { class: 'btn btn-primary', onclick: () => nav.go(menuScreen) }, 'Zurück');
   root.append(
@@ -59,7 +59,7 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
                 'tbody',
                 {},
                 keyRow('Pfeile / WASD', 'Richtung wählen (keine Wende um 180°)'),
-                keyRow('Leertaste', 'Schießen'),
+                keyRow('Leertaste', 'Schießen (antippen = Einzelschuss, halten = Dauerfeuer)'),
                 keyRow('Fahrtrichtung halten', 'Nitro, solange gedrückt und Ladung da ist (nach dem Abbiegen: Taste kurz weiter halten)'),
                 keyRow('Maus ziehen / Rad', 'Ansicht verschieben / zoomen'),
                 keyRow('Klick auf einen Kopf', 'Kamera folgt dieser Schlange'),
@@ -80,7 +80,7 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
             h(
               'p',
               {},
-              'Ein Schuss zerstört das erste Wandstück vor dir – auch noch im letzten Moment vor dem Aufprall. Nach jedem Schuss braucht die Kanone kurz zum Nachladen (Balken „Schuss“).',
+              'Ein Schuss zerstört das erste Wandstück vor dir – auch noch im letzten Moment vor dem Aufprall. Nach jedem Schuss braucht die Kanone kurz zum Nachladen (Balken „Schuss“). Hältst du die Schusstaste gedrückt, feuert sie automatisch weiter, sobald sie nachgeladen hat.',
             ),
             h(
               'p',
@@ -91,15 +91,15 @@ export const helpScreen: Screen = (root: HTMLElement, nav: Nav) => {
           h(
             'section',
             {},
-            h('h3', { class: 'mp-heading' }, 'Extras'),
-            h('p', {}, 'Extras liegen eine Weile auf dem Feld und blinken, bevor sie verschwinden. Ein Ring um den Kopf zeigt die Restzeit. Gleiche Extras verlängern sich, verschiedene wirken zusammen.'),
-            extra('triple', 'Triple Shot', 'Jeder Schuss wird zur Salve aus drei Projektilen – damit brichst du durch mehrere Wände hintereinander.'),
-            extra('rapid', 'Rapid Fire', 'Die Kanone lädt dreimal so schnell nach – Dauerfeuer auf Wände und Gegner. Wirkt auch zusammen mit Triple und Heavy.'),
-            extra('shield', 'Schild', 'Fahre durch Spuren hindurch und zerstöre sie dabei. Arena-Wände bleiben tödlich.'),
-            extra(
+            h('h3', { class: 'mp-heading' }, 'Items'),
+            h('p', {}, 'Items liegen eine Weile auf dem Feld und blinken, bevor sie verschwinden. Triple, Rapid und Heavy verbrauchen sich mit jedem Schuss und laufen sonst nur langsam ab – spar sie dir für eine gute Gelegenheit auf. Ein Ring um den Kopf zeigt, wie viel noch übrig ist. Gleiche Items addieren sich, verschiedene wirken zusammen.'),
+            item('triple', 'Triple Shot', `Jeder Schuss wird zur Salve aus drei Projektilen – damit brichst du durch mehrere Wände hintereinander. Reicht für ${RULES.tripleUses} Salven.`),
+            item('rapid', 'Rapid Fire', `Die Kanone lädt dreimal so schnell nach – schnelles Dauerfeuer auf Wände und Gegner. Reicht für ${RULES.rapidUses} Schüsse und wirkt auch zusammen mit Triple und Heavy.`),
+            item('shield', 'Schild', `Fahre ${RULES.shieldSec} Sekunden lang durch Spuren hindurch und zerstöre sie dabei. Arena-Wände bleiben tödlich.`),
+            item(
               'heavy',
               'Heavy Shot',
-              'Rote, glühende Projektile explodieren und sprengen auch die Nachbarfelder weg. Die Explosion ist für Gegnerköpfe im 3×3-Bereich tödlich – und das Projektil zündet von selbst, sobald es neben einem Gegnerkopf vorbeifliegt. Nur ein Schild schützt.',
+              `Rote, glühende Projektile explodieren und sprengen auch die Nachbarfelder weg. Die Explosion ist für Gegnerköpfe im 3×3-Bereich tödlich – und das Projektil zündet von selbst, sobald es neben einem Gegnerkopf vorbeifliegt. Nur ein Schild schützt. Reicht für ${RULES.heavyUses} Projektile.`,
             ),
           ),
           h(

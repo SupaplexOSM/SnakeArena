@@ -1,4 +1,4 @@
-import { computeResults, suddenDeathInfo, type DeathCause, type GameState, type SnakeState, type TickEvents } from '../engine';
+import { computeResults, itemUsesLeft, suddenDeathInfo, type DeathCause, type GameState, type SnakeState, type TickEvents } from '../engine';
 import { markTick } from '../render/motion';
 import { playEventSounds } from '../audio/eventSounds';
 import { gameIntensity } from '../audio/intensity';
@@ -6,7 +6,7 @@ import { music, toggleAllAudio } from '../audio/music';
 import { sfx } from '../audio/sfx';
 import { fitCamera } from '../render/camera';
 import { CameraController, NO_INSETS, type ViewInsets } from '../render/cameraController';
-import { EXTRA_COLORS, EXTRA_LABELS, spawnEventEffects } from '../render/fx';
+import { ITEM_COLORS, ITEM_LABELS, spawnEventEffects } from '../render/fx';
 import { FOCUS_MS, Renderer } from '../render/renderer';
 import { formatTime, h } from './dom';
 import { enableKeyNav } from './keyNav';
@@ -35,7 +35,7 @@ export interface ResultButton {
   primary?: boolean;
 }
 
-/** Schuss, Nitro und laufende Extras einer Schlange (im HUD oder als Einblendung im Splitscreen). */
+/** Schuss, Nitro und laufende Items einer Schlange (im HUD oder als Einblendung im Splitscreen). */
 class PlayerHud {
   private readonly shotFill = h('i', { class: 'shotbar-fill' });
   private readonly shotLabel = h('span', { class: 'hud-label' }, 'Schuss');
@@ -67,10 +67,11 @@ class PlayerHud {
     const parts: [string, string][] = [];
     if (alive) {
       const fx = me!.effects;
-      if (fx.shield > 0) parts.push([EXTRA_COLORS.shield, `${EXTRA_LABELS.shield} ${secs(fx.shield)}`]);
-      if (fx.heavy > 0) parts.push([EXTRA_COLORS.heavy, `${EXTRA_LABELS.heavy} ${secs(fx.heavy)}`]);
-      if (fx.triple > 0) parts.push([EXTRA_COLORS.triple, `${EXTRA_LABELS.triple} ${secs(fx.triple)}`]);
-      if (fx.rapid > 0) parts.push([EXTRA_COLORS.rapid, `${EXTRA_LABELS.rapid} ${secs(fx.rapid)}`]);
+      if (fx.shield > 0) parts.push([ITEM_COLORS.shield, `${ITEM_LABELS.shield} ${secs(fx.shield)}`]);
+      // Schuss-Items: verbleibende Einsätze statt Sekunden
+      for (const type of ['heavy', 'triple', 'rapid'] as const) {
+        if (fx[type] > 0) parts.push([ITEM_COLORS[type], `${ITEM_LABELS[type]} ×${itemUsesLeft(state.timing, fx, type)}`]);
+      }
     }
     const key = parts.map((p) => p[1]).join('|');
     if (key !== this.lastEffects) {
@@ -88,7 +89,7 @@ interface Pane {
 }
 
 /**
- * Spielansicht: Spielfeld mit Kamera, HUD (Zeit, Spieler, Schuss, Nitro, Extras, Sudden Death),
+ * Spielansicht: Spielfeld mit Kamera, HUD (Zeit, Spieler, Schuss, Nitro, Items, Sudden Death),
  * Countdown, Hinweise, Pause- und Ergebnis-Overlay. Kennt keine Spiellogik – Einzelspiel, Host und
  * Client steuern sie von außen.
  */

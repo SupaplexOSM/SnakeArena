@@ -40,7 +40,7 @@ export function formRow(label: string, ...control: (Node | string | null)[]): HT
 }
 
 /**
- * Zeilen für die Spielparameter (Spielfeld, Tempo, Start, Ränder, Schüsse, Extras, Sudden Death,
+ * Zeilen für die Spielparameter (Spielfeld, Tempo, Start, Ränder, Schüsse, Items, Sudden Death,
  * Nitro und im Mehrspieler-Modus der Laufzeitbeitritt).
  * `config` wird direkt verändert; `onChange` meldet jede Änderung.
  */
@@ -219,7 +219,7 @@ export function gameSettingsRows(
 
   rows.push(
     formRow(
-      'Extras',
+      'Items',
       segmented(
         [
           ['off', 'Aus'],
@@ -227,8 +227,8 @@ export function gameSettingsRows(
           ['normal', 'Normal'],
           ['frequent', 'Häufig'],
         ] as const,
-        () => config.extras,
-        (v) => change({ extras: v }),
+        () => config.items,
+        (v) => change({ items: v }),
         ro,
       ),
     ),

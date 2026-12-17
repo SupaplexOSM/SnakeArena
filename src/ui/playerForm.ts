@@ -72,7 +72,7 @@ export function loadLocalSetup(): LocalSetup {
         spawnMode: o.spawnMode,
         wrap: o.wrap,
         shotsPerSecond: o.shotsPerSecond,
-        extras: o.extras,
+        items: o.extras, // hieß früher „Extras“
         suddenDeath: { enabled: o.suddenDeath ?? true, startSeconds: o.suddenDeathStart ?? 240 },
         nitro: { enabled: o.nitro ?? true, durationSeconds: o.nitroDuration ?? 2.5, rechargeSeconds: o.nitroRecharge ?? 12 },
       }),

@@ -2,14 +2,14 @@
 Snakoplex – KI für Snake Arena.
 
 Grundidee: Snakoplex bewegt sich in den Bereichen mit der meisten Bewegungsfreiheit, nimmt Gegnern
-Raum weg und nutzt Schüsse und Extras, um sich neue Räume zu erschließen.
+Raum weg und nutzt Schüsse und Items, um sich neue Räume zu erschließen.
 
 Prioritäten in jedem Tick:
 
 1. Nicht sterben: Rand, Wände, Spuren und Sudden-Death-Ringe.
 2. Heavy Shots ausweichen – auch solchen, die ein Gegner im nächsten Tick abfeuern könnte.
 3. Kopf-an-Kopf-Duelle und Abschneideversuche vermeiden (2-Zug-Suche gegen den nächsten Gegner).
-4. Raumstrategie: Gebiet (Felder, die ich vor allen Gegnern erreiche) maximieren, Extras holen.
+4. Raumstrategie: Gebiet (Felder, die ich vor allen Gegnern erreiche) maximieren, Items holen.
 
 Technik:
 
@@ -52,7 +52,7 @@ PARAMS = {
     "scale_nitro": 1,  # Nitro-Kosten an die Spieleinstellung anpassen
     "scale_shots": 0,  # Schusskosten an die Nachladezeit anpassen  # Kosten eines Schusses
     "sep_win": 60.0,  # abgetrennt und mehr Platz als der Gegner
-    "extra_range": 30,  # Extras bis zu dieser Entfernung anpeilen
+    "item_range": 30,  # Items bis zu dieser Entfernung anpeilen
     "ex_shield": 40.0,
     "ex_heavy": 40.0,
     "ex_triple": 25.0,
@@ -534,7 +534,7 @@ class Snakoplex(Bot):
                                 for o in opps]
         else:
             self.boost = None
-        ex_bits = [(1 << (e.y * w + e.x), e) for e in state.extras]
+        item_bits = [(1 << (e.y * w + e.x), e) for e in state.items]
         cands.sort(key=lambda c: (c[1], c[2]))
         est = 0.0
         scored = []
@@ -550,11 +550,11 @@ class Snakoplex(Bot):
                 f &= ~(1 << j)
             pend = path[-1]
             srcs = [(0, 1, 1 << pend)] + [(k + 1, P["opp_level"], b) for k, b in enumerate(opp_bits)]
-            res = self.vor(f, srcs, ex_bits, None, 1 if my_drill else 0, me.effects.shield - 1)
+            res = self.vor(f, srcs, item_bits, None, 1 if my_drill else 0, me.effects.shield - 1)
             if res[3] == 2 and scored:
                 break
             terr = self.terr_score(res, pend, n_opp)
-            extra = self.side_score(c, f, res, head1, head2, heavy_zone2, heavy_lane, my_shield, forced, me, ex_bits)
+            extra = self.side_score(c, f, res, head1, head2, heavy_zone2, heavy_lane, my_shield, forced, me, item_bits)
             c.append(terr + extra)
             c.append(res[2] or res[3])
             c.append(f)
@@ -605,7 +605,7 @@ class Snakoplex(Bot):
                     for j in rp:
                         f2 &= ~(1 << j)
                     srcs = [(0, 1, 1 << pend), (ti, 1, 1 << rp[-1])] + others
-                    res = self.vor(f2, srcs, ex_bits, None, 1 if my_drill else 0, me.effects.shield - 1, P["ply2_levels"])
+                    res = self.vor(f2, srcs, item_bits, None, 1 if my_drill else 0, me.effects.shield - 1, P["ply2_levels"])
                     if res[3] == 2:
                         bad = True
                         break
@@ -670,16 +670,16 @@ class Snakoplex(Bot):
         """Bitmaske der freien Felder (Bit i = Feld i)."""
         return int(bytes(cells).translate(self.xlat)[::-1], 2)
 
-    def vor(self, free, srcs, ex_bits, porous=None, my_porous=0, my_cap=0, maxl=None):
+    def vor(self, free, srcs, item_bits, porous=None, my_porous=0, my_cap=0, maxl=None):
         if (len(srcs) == 2 and not my_porous and not (self.P["porous"] if porous is None else porous)
                 and not self.wrap and srcs[0][0] == 0):
-            return self.vor2(free, srcs, ex_bits, maxl)
+            return self.vor2(free, srcs, item_bits, maxl)
         if (not my_porous and not (self.P["porous"] if porous is None else porous) and not self.wrap
                 and srcs[0][0] == 0 and self.P["fast_k"]):
-            return self.vor_k(free, srcs, ex_bits, maxl)
-        return self.vor_n(free, srcs, ex_bits, porous, my_porous, my_cap, maxl)
+            return self.vor_k(free, srcs, item_bits, maxl)
+        return self.vor_n(free, srcs, item_bits, porous, my_porous, my_cap, maxl)
 
-    def vor2(self, free, srcs, ex_bits, maxl=None):
+    def vor2(self, free, srcs, item_bits, maxl=None):
         """Schnelle Voronoi-Variante für genau zwei Schlangen (ich + ein Gegner), ohne durchlässige Ränder."""
         full = self.full
         nf, nl = self.notfirst, self.notlast
@@ -749,7 +749,7 @@ class Snakoplex(Bot):
         na_cnt = ca.bit_count()
         c1 = (ca & self.colormask).bit_count()
         exl = {}
-        for b, e in ex_bits:
+        for b, e in item_bits:
             if ca & b:
                 for lv, m in enumerate(my_levels):
                     if m & b:
@@ -757,7 +757,7 @@ class Snakoplex(Bot):
                         break
         return [na_cnt, cb.bit_count()], [na_cnt - c1, c1], contact, trunc, exl
 
-    def vor_k(self, free, srcs, ex_bits, maxl=None):
+    def vor_k(self, free, srcs, item_bits, maxl=None):
         """Schnelle Voronoi-Variante für beliebig viele Schlangen (ohne durchlässige Ränder)."""
         full = self.full
         nf, nl = self.notfirst, self.notlast
@@ -844,7 +844,7 @@ class Snakoplex(Bot):
         mine = claim[0]
         c1 = (mine & self.colormask).bit_count()
         exl = {}
-        for b, e in ex_bits:
+        for b, e in item_bits:
             if mine & b:
                 for lv, m in enumerate(my_levels):
                     if m & b:
@@ -852,7 +852,7 @@ class Snakoplex(Bot):
                         break
         return cnt, [cnt[0] - c1, c1], contact, trunc, exl
 
-    def vor_n(self, free, srcs, ex_bits, porous=None, my_porous=0, my_cap=0, maxl=None):
+    def vor_n(self, free, srcs, item_bits, porous=None, my_porous=0, my_cap=0, maxl=None):
         """
         Voronoi auf Bitboards. ``srcs``: (slot, startebene, bits); Slot 0 bin ich.
 
@@ -995,7 +995,7 @@ class Snakoplex(Bot):
         par = [nd_cnt - c1, c1]
         mine = claim[0]
         exl = {}
-        for b, e in ex_bits:
+        for b, e in item_bits:
             if claimd & b:
                 for lv, m in enumerate(my_levels):
                     if m & b:
@@ -1031,8 +1031,8 @@ class Snakoplex(Bot):
             score -= 1e6
         return score
 
-    def side_score(self, c, f, res, head1, head2, heavy_zone2, heavy_lane, my_shield, forced, me, ex_bits):
-        """Gefahren, Wandkontakt, Extras, Nitro- und Schusskosten eines Zugs."""
+    def side_score(self, c, f, res, head1, head2, heavy_zone2, heavy_lane, my_shield, forced, me, item_bits):
+        """Gefahren, Wandkontakt, Items, Nitro- und Schusskosten eines Zugs."""
         P = self.P
         t, sp, shoot, path, destroyed, center = c[:6]
         pend = path[-1]
@@ -1066,9 +1066,9 @@ class Snakoplex(Bot):
             score -= P["gap_pen"] * gaps
         exl = res[4]
         if exl:
-            rng = P["extra_range"]
+            rng = P["item_range"]
             best = 0.0
-            for _, e in ex_bits:
+            for _, e in item_bits:
                 lv = exl.get(e.id)
                 if lv is not None and lv <= rng and lv <= e.ttl:
                     val = P.get("ex_" + e.type, 20.0) * (1.0 - lv / (rng + 1.0))
@@ -1314,7 +1314,7 @@ class Snakoplex(Bot):
                     best = max(best, 1 - dist / 16.0)
         return best
 
-    # ------------------------------------------------------------ Extras
+    # ------------------------------------------------------------ Items
 
     # ------------------------------------------------------------ Durchbruch
 

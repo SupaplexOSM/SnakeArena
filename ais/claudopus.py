@@ -11,7 +11,7 @@ Die KI unterscheidet zwei Lagen:
    - *Raum:* Wie viel Platz bleibt hinter dem Zug erreichbar (eine Bewegung kann den Raum teilen)?
    - *Gefahren:* Felder, auf die ein Gegnerkopf fahren kann, die Bahn von Heavy-Projektilen samt
      Nachbarfeldern und Felder, die Sudden Death gleich schließt, werden stark bestraft.
-   - *Extras* ziehen an, wenn Claudopus sie vor allen anderen erreicht.
+   - *Items* ziehen an, wenn Claudopus sie vor allen anderen erreicht.
 
 **2. Endspiel – kein Gegner erreicht meinen Bereich mehr.**
    Ein Füll-Planer berechnet einen möglichst langen Weg durch den eigenen Bereich (gieriger Start
@@ -52,7 +52,7 @@ SPACE_LIMIT = 600  # Obergrenze beim Zählen des erreichbaren Raums (Rechenzeit 
 TERRITORY_DEPTH = 14  # Suchtiefe der Gebietsbewertung
 TERRITORY_WEIGHT = 5.5  # Gewicht eines Felds, das ich vor allen Gegnern erreiche
 TOUCH_BONUS = 3  # an Wänden und Spuren entlangfahren spart Platz
-EXTRA_VALUE = {"shield": 45, "heavy": 40, "triple": 30}
+ITEM_VALUE = {"shield": 45, "heavy": 40, "triple": 30}
 NITRO_START_COST = 30  # Nitro einschalten muss sich deutlich lohnen
 NITRO_KEEP_COST = 5  # laufendes Nitro weiterzunutzen kostet weniger
 HEAD_PENALTY = 500  # Feld, auf das ein Gegnerkopf fahren kann
@@ -355,8 +355,8 @@ class Claudopus(Bot):
         if sd.enabled and sd.next_ring_tick - state.tick < 150:
             score += state.ring_of(x, y) * 3  # rechtzeitig zur Mitte
 
-        if state.extras:
-            score += self._extra_bonus(state, pos)
+        if state.items:
+            score += self._item_bonus(state, pos)
         if turn == STRAIGHT:
             score += 2
         return score, space
@@ -443,21 +443,21 @@ class Claudopus(Bot):
                     threats[p] = threats.get(p, 0) + HEAVY_PENALTY
         return threats
 
-    def _extra_bonus(self, state, pos):
+    def _item_bonus(self, state, pos):
         best = 0.0
         opponents = state.opponents
-        for extra in state.extras:
-            d = manhattan(pos, extra.pos)
-            if d > 25 or d >= extra.ttl:
+        for item in state.items:
+            d = manhattan(pos, item.pos)
+            if d > 25 or d >= item.ttl:
                 continue
-            if any(manhattan(o.head, extra.pos) < d for o in opponents):
+            if any(manhattan(o.head, item.pos) < d for o in opponents):
                 continue
-            best = max(best, EXTRA_VALUE.get(extra.type, 20) * (1 - d / 26))
+            best = max(best, ITEM_VALUE.get(item.type, 20) * (1 - d / 26))
         if best > 0:
             # Prüfen, ob die Richtung tatsächlich näher heranführt
             dm = state.distance_map(pos, max_dist=25)
-            for extra in state.extras:
-                if dm[extra.pos] < 0 and manhattan(pos, extra.pos) > 1:
+            for item in state.items:
+                if dm[item.pos] < 0 and manhattan(pos, item.pos) > 1:
                     best *= 0.6
         return best
 

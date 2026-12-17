@@ -1,4 +1,4 @@
-import type { ExtraType, GameState, TickEvents } from '../engine';
+import type { ItemType, GameState, TickEvents } from '../engine';
 import type { Camera } from '../render/camera';
 import { sfx } from './sfx';
 
@@ -67,7 +67,7 @@ export function playEventSounds(ev: TickEvents, state: GameState, humanId: numbe
     sfx.explosion(false, v);
   }
 
-  const pickups = new Map<ExtraType, number>();
+  const pickups = new Map<ItemType, number>();
   for (const p of ev.pickups) pickups.set(p.type, Math.max(pickups.get(p.type) ?? 0, g(p.x, p.y) * boost(p.id)));
   for (const [type, v] of pickups) sfx.pickup(type, v);
 

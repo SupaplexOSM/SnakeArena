@@ -24,7 +24,7 @@ const nitroOff: Action = { turn: 0, shoot: false, nitro: false };
 
 function game(spawns: Spawn[], extra: Partial<GameConfig> = {}): GameState {
   return createGame(
-    { width: 40, height: 20, tickMs: 100, extras: 'off', suddenDeath: { enabled: false, startSeconds: 240 }, ...extra },
+    { width: 40, height: 20, tickMs: 100, items: 'off', suddenDeath: { enabled: false, startSeconds: 240 }, ...extra },
     spawns.map((_, i) => ({ name: `P${i}`, color: '#fff', kind: 'human' as const })),
     1,
     spawns,
@@ -102,9 +102,9 @@ describe('Nitro', () => {
     expect([g.snakes[0]!.x, g.snakes[0]!.y]).toEqual([3, 5]);
   });
 
-  it('sammelt Extras auch auf dem Zwischenfeld ein', () => {
+  it('sammelt Items auch auf dem Zwischenfeld ein', () => {
     const g = game(two());
-    g.extras.push({ id: 9, type: 'shield', x: 3, y: 5, spawnTick: 0, expireTick: 999 });
+    g.items.push({ id: 9, type: 'shield', x: 3, y: 5, spawnTick: 0, expireTick: 999 });
     const ev = step(g, [nitroOn, go]);
     expect(ev.pickups).toHaveLength(1);
     expect(g.snakes[0]!.effects.shield).toBeGreaterThan(0);
@@ -213,7 +213,8 @@ describe('Nitro-Steuerung per Tastatur (Fahrtrichtung halten)', () => {
   it('übersetzt Tasten fürs Netz inkl. Loslassen', () => {
     expect(toKeyEvent(key('keydown', 'ArrowRight'))).toEqual({ k: 'dir', d: RIGHT, r: undefined });
     expect(toKeyEvent(key('keyup', 'ArrowRight'))).toEqual({ k: 'dir', d: RIGHT, up: true });
-    expect(toKeyEvent(key('keyup', 'Space'))).toBeNull();
+    expect(toKeyEvent(key('keydown', 'Space'))).toEqual({ k: 'shoot' });
+    expect(toKeyEvent(key('keyup', 'Space'))).toEqual({ k: 'shoot', up: true });
     expect(toKeyEvent(key('keydown', 'ShiftLeft'))).toBeNull();
     const input = new KeyboardInput(() => RIGHT);
     input.apply({ k: 'dir', d: RIGHT });

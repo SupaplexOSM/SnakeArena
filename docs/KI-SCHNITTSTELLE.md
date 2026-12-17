@@ -71,7 +71,7 @@ Statt einer Klasse reicht auch eine Funktion `def on_tick(state): ...` auf obers
 | `snakes` | alle Schlangen (Index = ID), auch ausgeschiedene |
 | `opponents` | lebende Gegner |
 | `projectiles` | fliegende Projektile (`Projectile`) |
-| `extras` | einsammelbare Extras (`Extra`) |
+| `items` | einsammelbare Items (`Item`) |
 | `sudden_death` | `enabled`, `active`, `closed_rings`, `next_ring_tick` |
 | `timing` | Zeiten in Ticks (aus `GameInfo`), z. B. `timing["shootCooldown"]` |
 | `wrap` | durchlässige Ränder an? |
@@ -130,18 +130,19 @@ alone = all(not (mine & reg.around(*o.head)) for o in state.opponents)
 | `nitro_active`, `can_nitro`, `speed` | Nitro gerade an? / einschaltbar (≥ 1 Tick Ladung)? / Felder pro Tick (1 oder 2) |
 | `reach(turn, nitro=None)` | Felder, die der Kopf im nächsten Tick betritt (mit Nitro zwei) |
 | `burst_left` | noch ausstehende Schüsse einer Triple-Salve |
-| `effects` | `triple`, `shield`, `heavy`, `rapid` (Rest-Ticks), plus `has_shield` usw. |
+| `effects` | `triple`, `shield`, `heavy`, `rapid` (Budget in Ticks, siehe Items unten), plus `has_shield` usw. |
+| `item_uses(kind)` | verbleibende Einsätze von `"triple"`, `"heavy"` oder `"rapid"` |
 | `segments` | alle eigenen Segmente |
-| `stats` | `shots`, `kills`, `heavy_kills`, `segments_destroyed`, `extras` – ein Kill zählt, wenn ein Gegner in deine höchstens 10 Ticks alte Spur fährt, frontal an dir scheitert oder von deinem Heavy Shot getroffen wird (und du den Tick überlebst) |
+| `stats` | `shots`, `kills`, `heavy_kills`, `segments_destroyed`, `items` – ein Kill zählt, wenn ein Gegner in deine höchstens 10 Ticks alte Spur fährt, frontal an dir scheitert oder von deinem Heavy Shot getroffen wird (und du den Tick überlebst) |
 
-## `Projectile` und `Extra`
+## `Projectile` und `Item`
 
 - `Projectile(id, owner, x, y, dir, heavy)`: fliegt 2 Felder pro Tick, noch **vor** der Bewegung der Schlangen.
-- `Extra(id, type, x, y, ttl)`: `type` ist `"triple"`, `"shield"`, `"heavy"` oder `"rapid"` (Rapid Fire: Nachladezeit auf ein Drittel); `ttl` = Ticks bis zum Verschwinden.
+- `Item(id, type, x, y, ttl)`: `type` ist `"triple"`, `"shield"`, `"heavy"` oder `"rapid"` (Rapid Fire: Nachladezeit auf ein Drittel); `ttl` = Ticks bis zum Verschwinden.
 
 ## `GameInfo` (für `on_start`)
 
-`width`, `height`, `seed`, `my_id`, `players` (Liste mit `id`, `name`, `ai`), `config` (alle Spielparameter, z. B. `tickMs`, `wrap`, `extras`, `suddenDeath`), `timing` (in Ticks: `shootCooldown`, `rapidCooldown`, `triple`, `shield`, `heavy`, `rapid`, `extraLifetime`, `suddenDeathStart`, …) und `rules` (`projectileSpeed`, `tripleBurst`).
+`width`, `height`, `seed`, `my_id`, `players` (Liste mit `id`, `name`, `ai`), `config` (alle Spielparameter, z. B. `tickMs`, `wrap`, `items`, `suddenDeath`), `timing` (in Ticks: `shootCooldown`, `rapidCooldown`, `triple`, `shield`, `heavy`, `rapid` (Budget je Item), `tripleCost`, `heavyCost`, `rapidCost` (Kosten je Einsatz), `itemLifetime`, `suddenDeathStart`, …) und `rules` (`projectileSpeed`, `tripleBurst`).
 
 ## Spielregeln, die für KIs wichtig sind
 
@@ -155,7 +156,7 @@ Reihenfolge innerhalb eines Ticks:
    - Fährt ein Kopf in ein Feld, das ein Heavy-Projektil in diesem Tick durchflogen hat (gekreuzte Bahnen, z. B. per Nitro), zählt das als Treffer.
    - Wollen zwei Köpfe auf dasselbe Feld oder tauschen sie die Plätze → beide Game Over. Mit Schild fährt man hindurch.
 5. Schlangen mit Nitro machen einen zweiten Schritt in dieselbe Richtung (wieder mit allen Kollisionsregeln; die anderen stehen dabei still).
-6. Extras werden eingesammelt (auch auf dem Zwischenfeld), Effekte laufen ab, Nitro wird verbraucht bzw. lädt nach.
+6. Items werden eingesammelt (auch auf dem Zwischenfeld), Effekte laufen ab, Nitro wird verbraucht bzw. lädt nach.
 7. Sudden Death schließt ggf. den nächsten Ring.
 
 Weitere Regeln:
@@ -165,7 +166,8 @@ Weitere Regeln:
 - **Triple Shot:** jeder Schuss wird eine Salve aus 3 Projektilen in aufeinanderfolgenden Ticks.
 - **Schild:** Man fährt durch Segmente und zerstört sie dabei. Die Arena-Wand bleibt tödlich.
 - **Nitro:** Jede Schlange startet mit vollem Speicher (`timing["nitroMax"]` Ticks; Standard 2,5 s, im Spiel einstellbar über `config["nitro"]`; ist Nitro abgeschaltet, ist `nitroMax` 0). Mit Nitro fährt sie 2 Felder pro Tick und verbraucht 1 Tick Ladung pro Tick. Ohne Nitro lädt der Speicher kontinuierlich nach, von leer auf voll in `timing["nitroRecharge"]` Ticks (12 s). Ist er leer, schaltet sich Nitro ab. Gegner-Nitro siehst du über `snake.nitro` und `snake.nitro_active`.
-- **Extras stapeln sich:** Ein weiteres Extra derselben Art verlängert die Restzeit. Verschiedene Extras wirken gleichzeitig.
+- **Items verbrauchen sich:** Der Schild wirkt eine feste Zeit (`timing["shield"]` Ticks). Triple, Heavy und Rapid verbrauchen sich dagegen vor allem beim Einsatz: Ihr Budget (`effects.triple` usw., anfangs `timing["triple"]` usw. ≈ 45 s) sinkt um 1 pro Tick und zusätzlich um `timing["tripleCost"]` pro Salve, `timing["heavyCost"]` pro Heavy-Projektil (eine Triple-Salve mit Heavy kostet also dreimal) bzw. `timing["rapidCost"]` pro Schuss mit Rapid Fire. Ein Item reicht so für 8 Salven, 5 Heavy-Projektile bzw. 25 Rapid-Schüsse (abzüglich der dabei vergehenden Zeit) – oder läuft ungenutzt nach ≈ 45 s ab. `snake.item_uses(kind)` liefert die verbleibenden Einsätze.
+- **Items stapeln sich:** Ein weiteres Item derselben Art erhöht das Budget (Schild: verlängert die Restzeit). Verschiedene Items wirken gleichzeitig.
 
 ## Lokal testen
 

@@ -10,7 +10,7 @@ import runner  # noqa: E402
 import snake_arena as sa  # noqa: E402
 
 
-def make_state(rows, snakes, me=0, extras=(), projectiles=(), wrap=False):
+def make_state(rows, snakes, me=0, items=(), projectiles=(), wrap=False):
     """Baut einen Zustand aus ASCII: ``.`` leer, ``#`` Arena-Wand, Ziffer = Segment der Schlange."""
     height = len(rows)
     width = len(rows[0])
@@ -44,7 +44,7 @@ def make_state(rows, snakes, me=0, extras=(), projectiles=(), wrap=False):
             for i, (x, y, d, fx) in enumerate(snakes)
         ],
         "projectiles": list(projectiles),
-        "extras": list(extras),
+        "items": list(items),
         "sudden_death": {"enabled": False, "active": False, "closed_rings": 0, "next_ring_tick": -1},
     }
     return sa.GameState(raw, me)

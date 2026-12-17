@@ -4,7 +4,7 @@ import { computeSpawns, type Spawn } from './spawn';
 import {
   addSnake,
   cellIndex,
-  type ExtraItem,
+  type Item,
   type GameState,
   type GameStatus,
   type PlayerInit,
@@ -35,8 +35,8 @@ export interface Snapshot {
   placed?: string;
   snakes: SnakeState[];
   projectiles: Projectile[];
-  extras: ExtraItem[];
-  nextExtraTick: number;
+  items: Item[];
+  nextItemTick: number;
   suddenDeathRings: number;
   nextEntityId: number;
   status: GameStatus;
@@ -83,8 +83,8 @@ export function takeSnapshot(state: GameState): Snapshot {
     placed: toBase64(new Uint8Array(grid.placed.buffer, grid.placed.byteOffset, grid.placed.byteLength)),
     snakes: structuredClone(state.snakes),
     projectiles: structuredClone(state.projectiles),
-    extras: structuredClone(state.extras),
-    nextExtraTick: state.nextExtraTick,
+    items: structuredClone(state.items),
+    nextItemTick: state.nextItemTick,
     suddenDeathRings: state.suddenDeathRings,
     nextEntityId: state.nextEntityId,
     status: state.status,
@@ -113,12 +113,46 @@ export function restoreSnapshot(snap: Snapshot): GameState {
     },
     snakes: structuredClone(snap.snakes),
     projectiles: structuredClone(snap.projectiles),
-    extras: structuredClone(snap.extras),
-    nextExtraTick: snap.nextExtraTick,
+    items: structuredClone(snap.items),
+    nextItemTick: snap.nextItemTick,
     suddenDeathRings: snap.suddenDeathRings,
     nextEntityId: snap.nextEntityId,
     status: snap.status,
     endTick: snap.endTick,
+  };
+}
+
+/**
+ * Schnelle, tiefe Kopie eines Spielzustands (ohne Umweg über Base64) – z. B. für Zwischenstände
+ * beim Rückwärts-Abspielen von Replays. Die Konfiguration wird geteilt (sie ändert sich nie).
+ */
+export function cloneState(state: GameState): GameState {
+  const rng = new Rng(0);
+  rng.state = state.rng.state;
+  const { grid } = state;
+  return {
+    config: state.config,
+    timing: state.timing,
+    seed: state.seed,
+    rng,
+    tick: state.tick,
+    grid: {
+      width: grid.width,
+      height: grid.height,
+      wrap: grid.wrap,
+      kind: grid.kind.slice(),
+      owner: grid.owner.slice(),
+      link: grid.link.slice(),
+      placed: grid.placed.slice(),
+    },
+    snakes: structuredClone(state.snakes),
+    projectiles: structuredClone(state.projectiles),
+    items: structuredClone(state.items),
+    nextItemTick: state.nextItemTick,
+    suddenDeathRings: state.suddenDeathRings,
+    nextEntityId: state.nextEntityId,
+    status: state.status,
+    endTick: state.endTick,
   };
 }
 
@@ -155,7 +189,7 @@ export function stateHash(state: GameState): number {
     mix(p.x);
     mix(p.y);
   }
-  for (const e of state.extras) mix(e.x * 1000 + e.y);
+  for (const e of state.items) mix(e.x * 1000 + e.y);
   return h >>> 0;
 }
 

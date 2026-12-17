@@ -13,7 +13,7 @@ const key = (code: string, repeat = false) => ({ code, repeat }) as KeyboardEven
 const CONFIG: Partial<GameConfig> = {
   width: 40,
   height: 30,
-  extras: 'frequent',
+  items: 'frequent',
   maxPlayers: 6,
   suddenDeath: { enabled: true, startSeconds: 60 },
 };

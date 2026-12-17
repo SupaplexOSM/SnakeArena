@@ -1,13 +1,11 @@
 import { AiDriver } from '../../ai/driver';
-import { markTick, settleMotion } from '../../render/motion';
+import { markReverseTick, markTick, settleMotion } from '../../render/motion';
 import { preloadPython } from '../../ai/pythonPool';
 import { displayNames, selectableAis, type AiDef } from '../../ai/registry';
 import {
   ENGINE_VERSION,
   Rng,
-  restoreSnapshot,
-  takeSnapshot,
-  type Snapshot,
+  cloneState,
   TOURNAMENT_CONFIG,
   computeResults,
   createGame,
@@ -31,6 +29,8 @@ import type { Replay, ReplayIndexEntry } from '../../stats/types';
 import { SNAKE_COLORS } from '../colors';
 import { formatTime, h } from '../dom';
 import { enableKeyNav, radioGroup } from '../keyNav';
+import { downloadReplay, pickReplayFile } from '../replayFiles';
+import { icon, type IconName } from '../icons';
 import type { Nav, Screen } from '../nav';
 import { getPrefs, load, save, setPrefs } from '../storage';
 import { menuScreen } from './menu';
@@ -64,26 +64,40 @@ interface Current {
   /** Live: Spiel-ID (Statistik und Replay). */
   id?: string;
   driver?: AiDriver;
-  /** Replay: Zwischenstände für das Zurückspulen (Tick -> Snapshot). */
-  keyframes?: Map<number, Snapshot>;
+  /** Replay: Zwischenstände für das Zurückspulen (Tick -> Zustand vor diesem Tick). */
+  keyframes?: Map<number, GameState>;
+  /** Replay: zuletzt nachgerechneter Abschnitt (Ticks `start` …) fürs Rückwärts-Abspielen. */
+  segment?: { start: number; states: GameState[] };
+  /**
+   * Rückwärts: angezeigter Zustand (ein Tick nach `state`), dessen Schritt gerade rückwärts
+   * abläuft. `null`/fehlt: `state` wird gezeigt.
+   */
+  display?: GameState | null;
 }
 
 /** Abstand der Zwischenstände fürs Zurückspulen in Replays (in Ticks). */
 const KEYFRAME_EVERY = 100;
 
 export interface ArenaOptions {
-  /** Dieses Replay zuerst zeigen (z. B. aus der Statistik). */
+  /** Dieses Replay zuerst zeigen (z. B. aus der Statistik oder direkt nach einem Spiel). */
   replay?: Replay;
   /** Herkunft des Replays: Von dort aus wird weitergeblättert. */
   source?: Mode;
+  /** Beschriftung des Replays (Standard: „Replay aus der Statistik“). */
+  label?: string;
+  /** Zusätzlicher Button in der Kopfzeile, z. B. „Nochmal spielen“ nach einem eigenen Spiel. */
+  back?: { label: string; go: () => void };
 }
-
 
 
 /**
  * KI-Arena: endlose Folge von KI-Spielen zum Zuschauen.
  * - GLOBAL: Replays der Turniere aus der GitHub Action
  * - LOKAL: live im Browser berechnete Spiele (fließen in die lokale Statistik)
+ *
+ * Zugleich die Replay-Ansicht: Wird ein Replay bewusst geöffnet (Statistik, nach dem Spiel, Datei,
+ * „Replay ansehen“), heißt sie „Replay“ und jedes Replay bleibt am Ende stehen (kein Autoplay).
+ * In der KI-Arena geht es dagegen immer automatisch weiter, auch beim Blättern.
  */
 export function arenaScreen(opts: ArenaOptions = {}): Screen {
   return (root: HTMLElement, nav: Nav) => {
@@ -97,6 +111,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
     const playersEl = h('div', { class: 'arena-players' });
     const messageEl = h('div', { class: 'overlay hidden' });
     const resultsEl = h('div', { class: 'overlay dim hidden' });
+    const toastEl = h('div', { class: 'arena-toast hidden' });
     const timeEl = h('span', {}, '00:00');
 
     // --- Bedienleiste ---------------------------------------------------------
@@ -123,7 +138,8 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         persist();
         gameNo = 0;
         browsing = false;
-        localControls.classList.toggle('hidden', m !== 'local');
+        replaySession = false;
+        updateHud();
         void startNext(true);
       },
     );
@@ -144,56 +160,58 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       },
     );
 
-    // Vorheriges Spiel erneut ansehen, laufendes Spiel (oder Ergebnis-Pause) überspringen
-    const prevBtn = h(
-      'button',
-      { class: 'seg-btn', title: 'Älteres Spiel ansehen (alle gespeicherten Spiele nach Zeit)', disabled: true, onclick: () => showPrevious() },
-      '◀ Vorheriges',
-    );
-    const nextBtn = h(
-      'button',
-      { class: 'seg-btn', title: 'Neueres Spiel ansehen bzw. zum nächsten Spiel springen', onclick: () => showNext(true) },
-      'Nächstes ▶',
-    );
-    // Pause und Einzelschritt (Tick für Tick)
-    const pauseBtn = h('button', { class: 'seg-btn', title: 'Pause / weiter (P oder Leertaste)', onclick: () => setPaused(!paused) }, '❚❚');
-    const backBtn = h(
-      'button',
-      { class: 'seg-btn', title: 'Einen Tick zurück (Komma-Taste, nur bei Replays); pausiert das Spiel', disabled: true, onclick: () => stepBack() },
-      '‹ Tick',
-    );
-    const stepBtn = h(
-      'button',
-      { class: 'seg-btn', title: 'Einen Tick weiter (Punkt-Taste); pausiert das Spiel', onclick: () => void stepOnce() },
-      'Tick ›',
-    );
-    // Nur sichtbar, wenn die Ansicht gezoomt, verschoben oder einer Schlange gefolgt ist
-    const overviewBtn = h(
-      'button',
-      { class: 'seg-btn hidden', title: 'Ganzes Spielfeld zeigen (auch Doppelklick oder F)', onclick: () => camera.fit() },
-      'Übersicht',
-    );
+    /** Symbol-Knopf (Beschriftung als Tooltip). */
+    const iconBtn = (name: IconName, title: string, onclick: () => void, disabled = false) => {
+      const b = h('button', { class: 'seg-btn icon-btn', title, 'aria-label': title, disabled, onclick });
+      b.append(icon(name));
+      return b;
+    };
 
+    // Laufwerk: rückwärts/vorwärts abspielen, Pause, Tick-Schritte, Spiele blättern
+    const prevBtn = iconBtn('previous', 'Vorheriges (älteres) Spiel', () => showPrevious(), true);
+    const backBtn = iconBtn('stepBack', 'Einen Tick zurück (Komma)', () => stepBack(), true);
+    const reverseBtn = iconBtn('reverse', 'Rückwärts abspielen (R)', () => play(true), true);
+    const pauseBtn = iconBtn('pause', 'Pause (P oder Leertaste)', () => setPaused(!paused));
+    const playBtn = iconBtn('play', 'Vorwärts abspielen', () => play(false));
+    const stepBtn = iconBtn('stepForward', 'Einen Tick weiter (Punkt)', () => void stepOnce());
+    const nextBtn = iconBtn('next', 'Nächstes (neueres) Spiel', () => showNext(true));
+    // Drei Gruppen: abspielen (◀ ❚❚ ▶), Tick für Tick (|◀ ▶|), Spiel wechseln (⏮ ⏭)
+    const transport = h('div', { class: 'transport' }, reverseBtn, pauseBtn, playBtn);
+    const tickGroup = h('div', { class: 'transport' }, backBtn, stepBtn);
+    const gameGroup = h('div', { class: 'transport' }, prevBtn, nextBtn);
+
+    // Datei und Kennung
+    const saveBtn = iconBtn('save', 'Als Replay-Datei speichern', () => saveCurrent(), true);
+    const loadBtn = iconBtn('load', 'Replay-Datei laden', () => void loadFile());
+    // Eindeutige Kennung: vollständig oben links im Spielfeld, hier nur zum Kopieren
+    const idBtn = h('button', { class: 'seg-btn icon-btn id-btn', disabled: true, onclick: () => copyId() }, '#');
+    const fileGroup = h('div', { class: 'transport' }, saveBtn, loadBtn, idBtn);
+
+    const titleEl = h('span', { class: 'hud-title' }, 'KI-Arena');
+    // Nur aktiv, wenn die Ansicht gezoomt, verschoben oder einer Schlange gefolgt ist
+    const overviewBtn = iconBtn('overview', 'Ganzes Spielfeld zeigen (F oder Doppelklick)', () => camera.fit(), true);
+
+    // Spielerzahl der Live-Spiele: ein Regler mit zwei Knöpfen. Welcher Knopf vorn liegt, ist
+    // das Minimum – zieht man einen am anderen vorbei, tauschen sie einfach die Rollen.
     const rangeLabel = h('span', { class: 'value' });
-    const minInput = h('input', { type: 'range', min: 2, max: 16, value: settings.minPlayers, 'aria-label': 'Mindestens' });
-    const maxInput = h('input', { type: 'range', min: 2, max: 16, value: settings.maxPlayers, 'aria-label': 'Höchstens' });
-    const updateRange = (changed: 'min' | 'max') => {
-      let min = Number(minInput.value);
-      let max = Number(maxInput.value);
-      if (min > max) {
-        if (changed === 'min') max = min;
-        else min = max;
-      }
-      minInput.value = String(min);
-      maxInput.value = String(max);
+    const thumbA = h('input', { type: 'range', min: 2, max: 16, value: settings.minPlayers, 'aria-label': 'Spielerzahl (Knopf 1)' });
+    const thumbB = h('input', { type: 'range', min: 2, max: 16, value: settings.maxPlayers, 'aria-label': 'Spielerzahl (Knopf 2)' });
+    const rangeFill = h('i', { class: 'dual-fill' });
+    const updateRange = () => {
+      const a = Number(thumbA.value);
+      const b = Number(thumbB.value);
+      const min = Math.min(a, b);
+      const max = Math.max(a, b);
       settings.minPlayers = min;
       settings.maxPlayers = max;
       rangeLabel.textContent = min === max ? `${min}` : `${min}–${max}`;
+      rangeFill.style.setProperty('--lo', String((min - 2) / 14));
+      rangeFill.style.setProperty('--hi', String((max - 2) / 14));
       persist();
     };
-    minInput.addEventListener('input', () => updateRange('min'));
-    maxInput.addEventListener('input', () => updateRange('max'));
-    updateRange('min');
+    thumbA.addEventListener('input', updateRange);
+    thumbB.addEventListener('input', updateRange);
+    updateRange();
 
     const distinctInput = h('input', {
       type: 'checkbox',
@@ -205,12 +223,44 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
     });
     const localControls = h(
       'div',
-      { class: `arena-local${settings.mode === 'local' ? '' : ' hidden'}` },
+      { class: 'arena-local', title: 'Spielerzahl der Live-Spiele (zufällig zwischen Minimum und Maximum)' },
       h('span', { class: 'hud-label' }, 'Spieler'),
-      h('div', { class: 'dual-range' }, minInput, maxInput),
+      h('div', { class: 'dual-range' }, rangeFill, thumbA, thumbB),
       rangeLabel,
-      h('label', { class: 'check' }, distinctInput, 'nur verschiedene KIs'),
+      h(
+        'label',
+        { class: 'check', title: 'Jede KI höchstens einmal pro Spiel (nur verschiedene KIs)' },
+        distinctInput,
+        h('span', { class: 'check-lines' }, h('span', {}, 'Jede KI'), h('span', {}, 'nur einmal')),
+      ),
     );
+
+    // Fortschritt: Klicken/Ziehen springt im Replay an jede Stelle
+    const progress = h('input', { type: 'range', class: 'progress', min: 0, max: 1, value: 0, step: 1, disabled: true, 'aria-label': 'Position im Replay' });
+    const totalEl = h('span', { class: 'progress-time' }, '--:--');
+    timeEl.classList.add('progress-time');
+    /** Laufendes Ziehen am Fortschrittsbalken: Soll es danach weiterlaufen? */
+    let seeking: { resume: boolean } | null = null;
+    progress.addEventListener('pointerdown', () => {
+      if (progress.disabled) return;
+      seeking = { resume: !paused };
+      if (!paused) setPaused(true);
+    });
+    progress.addEventListener('input', () => seekTo(Number(progress.value)));
+    /** Ziehen beendet (Maus losgelassen – auch außerhalb des Balkens) oder Taste am Balken. */
+    const endSeek = () => {
+      const resume = seeking?.resume ?? false;
+      seeking = null;
+      seekDone(resume);
+    };
+    progress.addEventListener('change', () => {
+      if (!seeking) endSeek();
+    });
+    const onPointerUp = () => {
+      if (seeking) endSeek();
+    };
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
 
     root.append(
       h(
@@ -219,22 +269,22 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         h(
           'header',
           { class: 'hud arena-hud' },
-          h('div', { class: 'hud-stats' }, h('span', { class: 'hud-title' }, 'KI-Arena'), modeSeg, speedSeg, pauseBtn, backBtn, stepBtn, prevBtn, nextBtn, localControls),
+          h('div', { class: 'hud-stats' }, titleEl, modeSeg, speedSeg, transport, tickGroup, gameGroup, fileGroup),
           h(
             'div',
-            { class: 'hud-stats' },
-            h('span', { class: 'hud-label' }, 'Zeit'),
-            timeEl,
-            overviewBtn,
+            { class: 'hud-stats hud-right' },
+            localControls,
+            opts.back ? h('button', { class: 'seg-btn', onclick: () => opts.back!.go() }, opts.back.label) : null,
             h('button', { class: 'seg-btn', onclick: () => nav.go(statsScreen()) }, 'Statistik'),
             h('button', { class: 'seg-btn', onclick: () => nav.go(menuScreen) }, 'Menü'),
           ),
         ),
-        h('div', { class: 'play-area' }, canvas, infoEl, playersEl, messageEl, resultsEl),
+        h('div', { class: 'play-area' }, canvas, infoEl, playersEl, messageEl, resultsEl, toastEl),
+        h('div', { class: 'arena-progress' }, timeEl, progress, totalEl, overviewBtn),
         h(
           'footer',
           { class: 'help' },
-          'Ziehen: verschieben · Mausrad/+/-: zoomen · Klick auf Kopf: folgen · Doppelklick/F: Übersicht · P/Leertaste: Pause · Komma/Punkt: Tick zurück/vor (Replays) · N Namen · M Ton · ESC Menü',
+          'Ziehen: verschieben · Mausrad/+/-: zoomen · Klick auf Kopf: folgen · Doppelklick/F: Übersicht · P/Leertaste: Pause · R: Richtung · Komma/Punkt: Tick zurück/vor · Pos1/Ende: Anfang/Ende · N Namen · M Ton · ESC Menü',
         ),
       ),
     );
@@ -244,6 +294,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
     camera.onFollowChange = () => renderPlayers();
     if (new URLSearchParams(location.search).has('debug')) {
       Object.defineProperty(window, '__snakeArena', { configurable: true, get: () => current?.state });
+      Object.defineProperty(window, '__arenaReplay', { configurable: true, get: () => current?.replay });
       Object.defineProperty(window, '__arenaCamera', { configurable: true, get: () => camera });
     }
 
@@ -256,6 +307,8 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
     /** Aus der Statistik gewähltes Replay: wird zuerst gezeigt. */
     let pendingReplay: Replay | null = opts.replay ?? null;
     let paused = false;
+    /** Replay rückwärts abspielen. */
+    let reverse = false;
     const recentlyShown: string[] = [];
     let gameNo = 0;
     let nextTimer: ReturnType<typeof setTimeout> | undefined;
@@ -268,8 +321,19 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
 
     function restartClock() {
       clock?.stop();
-      if (!current || current.state.status !== 'running' || paused) return;
+      if (!current || paused) return;
       const cur = current;
+      if (reverse) {
+        if (cur.kind !== 'replay' || cur.state.tick === 0) return;
+        clock = new TickClock(
+          cur.state.config.tickMs / settings.speed,
+          () => true,
+          () => doBackTick(cur),
+        );
+        clock.start();
+        return;
+      }
+      if (cur.state.status !== 'running') return;
       clock = new TickClock(
         cur.state.config.tickMs / settings.speed,
         () => !cur.driver || cur.driver.ready || performance.now() - cur.driver.requestedAt >= 1000,
@@ -289,7 +353,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
           void finishGame(cur, true);
           return;
         }
-        if (state.tick % KEYFRAME_EVERY === 0 && !cur.keyframes!.has(state.tick)) cur.keyframes!.set(state.tick, takeSnapshot(state));
+        if (state.tick % KEYFRAME_EVERY === 0 && !cur.keyframes!.has(state.tick)) cur.keyframes!.set(state.tick, cloneState(state));
         cur.opened!.prepare(state);
         actions = cur.opened!.actionsAt(state.tick);
       } else {
@@ -314,16 +378,33 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       clock?.stop();
       const results = computeResults(cur.state);
       if (cur.kind === 'live' && cur.driver) {
-        const bots = await cur.driver.finish(cur.state);
         const time = new Date().toISOString();
         const id = cur.id ?? gameId(cur.state.seed);
-        const replay = cur.recorder?.build(id, time, cur.state) ?? null;
+        const state = cur.state;
+        const replay = cur.recorder?.build(id, time, state) ?? null;
         if (replay) cur.replay = replay;
-        recordLocalGame(buildRecord(id, time, cur.state, bots), replay);
+        // KIs im Hintergrund abmelden und dann in die Statistik übernehmen – die Auswertung
+        // erscheint sofort (das Abmelden kann bei einem hängenden Python-Worker Sekunden dauern)
+        void cur.driver.finish(state).then(
+          (bots) => recordLocalGame(buildRecord(id, time, state, bots), replay),
+          () => recordLocalGame(buildRecord(id, time, state, new Map()), replay),
+        );
       }
       if (cur !== current || closed) return;
       remember(cur);
       void updateNavButtons();
+      updateHud();
+      const replayView = stopsAtEnd(cur);
+      const watchable = cur.replay ?? null;
+      nextEl = null;
+      const resultButtons = replayView
+        ? [
+            h('button', { class: 'btn', onclick: () => restartReplay() }, 'Nochmal'),
+            h('button', { class: 'btn btn-primary', onclick: () => showNext(true) }, 'Nächstes ▶'),
+          ]
+        : watchable
+          ? [h('button', { class: 'btn', onclick: () => watchReplay(watchable) }, 'Replay ansehen')]
+          : [];
       resultsEl.replaceChildren(
         h(
           'div',
@@ -348,18 +429,48 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
               ),
             ),
           ),
-          h('p', { class: 'panel-sub' }, 'Nächstes Spiel gleich …'),
+          replayView ? null : (nextEl = h('p', { class: 'arena-next' }, 'Nächstes Spiel gleich …')),
+          resultButtons.length ? h('div', { class: 'panel-actions' }, ...resultButtons) : null,
         ),
       );
       resultsEl.classList.remove('hidden');
       scheduleNext();
     }
 
+    /** Countdown bis zum nächsten Spiel im Ergebnis-Overlay. */
+    let nextEl: HTMLElement | null = null;
+    /** Zeitpunkt (performance.now()), zu dem das nächste Spiel startet; `null`: keins geplant. */
+    let nextAt: number | null = null;
+
+    function cancelNext() {
+      clearTimeout(nextTimer);
+      nextAt = null;
+      updateCountdown();
+    }
+
+    function updateCountdown() {
+      if (!nextEl) return;
+      const text =
+        nextAt !== null
+          ? `Nächstes Spiel in ${Math.max(1, Math.ceil((nextAt - performance.now()) / 1000))} s`
+          : paused
+            ? 'Pausiert – weiter mit ▶ oder P'
+            : 'Nächstes Spiel gleich …';
+      if (nextEl.textContent !== text) nextEl.textContent = text;
+    }
+
     /** Nach der Ergebnis-Pause weiter (nicht, solange pausiert ist). */
     function scheduleNext() {
-      clearTimeout(nextTimer);
-      if (paused) return;
-      nextTimer = setTimeout(() => showNext(false), RESULT_PAUSE_MS / Math.sqrt(settings.speed));
+      cancelNext();
+      // Bewusst geöffnete Replays bleiben am Ende stehen (nochmal, weiterblättern)
+      if (paused || (current && stopsAtEnd(current))) return;
+      const delay = RESULT_PAUSE_MS / Math.sqrt(settings.speed);
+      nextAt = performance.now() + delay;
+      nextTimer = setTimeout(() => {
+        nextAt = null;
+        showNext(false);
+      }, delay);
+      updateCountdown();
     }
 
     /** Live-Spiele dieser Sitzung als Replay (auch übersprungene, die nicht gespeichert werden). */
@@ -433,7 +544,11 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       const id = currentId();
       prevBtn.disabled = !list.some((e) => id === null || e.id < id);
       const pos = list.findIndex((e) => e.id === id);
-      infoEl.textContent = pos >= 0 ? `${cur.label} · ${pos + 1}/${list.length}` : cur.label;
+      infoEl.replaceChildren(
+        pos >= 0 ? `${cur.label} · ${pos + 1}/${list.length}` : cur.label,
+        id ? ' · ' : '',
+        id ? h('span', { class: 'info-id', title: 'Replay-ID – klicken zum Kopieren', onclick: () => copyId() }, `#${id}`) : '',
+      );
     }
 
     function showPrevious() {
@@ -460,39 +575,275 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
 
     function setPaused(on: boolean) {
       paused = on;
-      pauseBtn.textContent = on ? '▶' : '❚❚';
-      pauseBtn.classList.toggle('active', on);
+      updateTransport();
       if (on) {
         clock?.stop();
-        clearTimeout(nextTimer);
-      } else if (current?.state.status === 'over') scheduleNext();
+        cancelNext();
+        settleDisplay();
+        return;
+      }
+      // Am Anfang angekommen: „weiter“ spielt wieder vorwärts
+      if (reverse && current?.state.tick === 0) setReverse(false);
+      else if (!reverse && current?.state.status === 'over') scheduleNext();
       else restartClock();
     }
 
+    /** Abspielrichtung wechseln (nur Replays). */
+    function setReverse(on: boolean) {
+      const cur = current;
+      if (on && cur?.kind !== 'replay') return;
+      reverse = on;
+      settleDisplay();
+      if (on) {
+        cancelNext();
+        resultsEl.classList.add('hidden');
+        renderer.particles.clear();
+        if (paused) setPaused(false);
+      }
+      updateStepButtons();
+      restartClock();
+    }
+
+    /** Ist das Replay am Ende angekommen? */
+    const atEnd = (cur: Current) => cur.state.status === 'over' || cur.state.tick >= cur.opened!.ticks;
+
     /**
-     * Einen Tick zurück (nur Replays): vom letzten Zwischenstand davor bis zum Ziel neu rechnen –
-     * die Regeln sind deterministisch, das Ergebnis ist also exakt der frühere Zustand.
+     * Abspielknöpfe wie am Kassettenrekorder: ▶ vorwärts, ◀ rückwärts; ein zweiter Druck auf die
+     * gerade laufende Richtung pausiert. ▶ am Ende eines Replays spielt es nochmal ab.
      */
+    function play(rev: boolean) {
+      const cur = current;
+      if (!cur) return;
+      if (!paused && reverse === rev) {
+        setPaused(true);
+        return;
+      }
+      if (rev && (cur.kind !== 'replay' || cur.state.tick === 0)) return;
+      if (!rev && cur.kind === 'replay' && atEnd(cur)) {
+        restartReplay();
+        return;
+      }
+      if (rev) setReverse(true);
+      else {
+        reverse = false;
+        settleDisplay();
+        if (paused) setPaused(false);
+        else restartClock();
+        updateStepButtons();
+      }
+    }
+
+    /** Hervorhebung der Abspielknöpfe (läuft vorwärts, rückwärts oder pausiert). */
+    function updateTransport() {
+      pauseBtn.classList.toggle('active', paused);
+      playBtn.classList.toggle('active', !paused && !reverse);
+      reverseBtn.classList.toggle('active', !paused && reverse);
+    }
+
+    /** Sprung an Tick `t` (Fortschrittsbalken, Pos1/Ende): zeigt den Zustand sofort an. */
+    function seekTo(t: number) {
+      const cur = current;
+      if (!cur || cur.kind !== 'replay') return;
+      const target = Math.max(0, Math.min(cur.opened!.ticks, Math.round(t)));
+      settleDisplay();
+      if (target === cur.state.tick) return;
+      clock?.stop();
+      cancelNext();
+      resultsEl.classList.add('hidden');
+      renderer.particles.clear();
+      cur.state = stateAt(cur, target);
+      settleMotion(cur.state);
+      camera.setState(cur.state);
+      renderPlayers();
+    }
+
+    /** Nach dem Springen: am Ende das Ergebnis zeigen, sonst ggf. weiterlaufen lassen. */
+    function seekDone(resume: boolean) {
+      const cur = current;
+      if (!cur || cur.kind !== 'replay') return;
+      if (atEnd(cur)) {
+        // Ergebnis zeigen; lief es vor dem Ziehen, geht es danach wie gewohnt weiter
+        if (resume && paused) {
+          paused = false;
+          updateTransport();
+        }
+        void finishGame(cur, cur.state.status !== 'over');
+      } else if (resume) setPaused(false);
+      else if (!paused) restartClock();
+    }
+
+    /** Laufende Rückwärts-Animation beenden: den logischen Zustand ruhend zeigen. */
+    function settleDisplay() {
+      const cur = current;
+      if (!cur?.display) return;
+      cur.display = null;
+      settleMotion(cur.state);
+      camera.setState(cur.state);
+    }
+
+    /**
+     * Zustand vor Tick `t` (Kopie). Rechnet den Abschnitt (`KEYFRAME_EVERY` Ticks) um `t` vom
+     * letzten Zwischenstand aus nach und merkt ihn sich – beim Rückwärts-Abspielen und beim Ziehen
+     * am Fortschrittsbalken kostet so jeder Tick nur etwa einen Schritt. Unterwegs entstehen neue
+     * Zwischenstände, spätere Sprünge sind also schnell. Die Regeln sind deterministisch, das
+     * Ergebnis ist exakt der frühere Zustand.
+     */
+    function stateAt(cur: Current, t: number): GameState {
+      const opened = cur.opened!;
+      const keyframes = cur.keyframes!;
+      const seg = cur.segment;
+      if (!seg || t < seg.start || t >= seg.start + seg.states.length) {
+        const block = Math.floor(t / KEYFRAME_EVERY) * KEYFRAME_EVERY;
+        let from = -1;
+        for (const k of keyframes.keys()) if (k <= block && k > from) from = k;
+        const state = cloneState(keyframes.get(from)!);
+        const advance = () => {
+          opened.prepare(state);
+          step(state, opened.actionsAt(state.tick));
+          if (state.tick % KEYFRAME_EVERY === 0 && !keyframes.has(state.tick)) keyframes.set(state.tick, cloneState(state));
+        };
+        while (state.tick < block) advance();
+        const last = Math.min(block + KEYFRAME_EVERY - 1, opened.ticks);
+        const states: GameState[] = [];
+        for (;;) {
+          states.push(cloneState(state));
+          if (state.tick >= last) break;
+          advance();
+        }
+        cur.segment = { start: block, states };
+      }
+      return cloneState(cur.segment!.states[t - cur.segment!.start]!);
+    }
+
+    /** Einen Tick rückwärts – der Schritt läuft dabei sichtbar rückwärts ab. */
+    function doBackTick(cur: Current) {
+      if (cur !== current || cur.kind !== 'replay') return;
+      if (cur.state.tick === 0) {
+        clock?.stop();
+        if (!paused) setPaused(true);
+        return;
+      }
+      const shown = cur.state;
+      const before = stateAt(cur, shown.tick - 1);
+      const aliveBefore = shown.snakes.map((s) => s.alive).join();
+      markReverseTick(shown, before, shown.config.tickMs / settings.speed);
+      cur.display = shown;
+      cur.state = before;
+      camera.setState(shown);
+      cancelNext();
+      resultsEl.classList.add('hidden');
+      if (before.snakes.map((s) => s.alive).join() !== aliveBefore || before.snakes.length !== shown.snakes.length) renderPlayers();
+    }
+
+    /** Replay von Anfang an abspielen. */
+    function restartReplay() {
+      const cur = current;
+      if (!cur || cur.kind !== 'replay') return;
+      clock?.stop();
+      cancelNext();
+      cur.display = null;
+      cur.state = cloneState(cur.keyframes!.get(0)!);
+      resultsEl.classList.add('hidden');
+      renderer.particles.clear();
+      camera.setState(cur.state);
+      settleMotion(cur.state);
+      reverse = false;
+      updateTransport();
+      renderPlayers();
+      updateStepButtons();
+      if (paused) setPaused(false);
+      else restartClock();
+    }
+
+    /** Bewusst ein Replay ansehen (Titel „Replay“, kein automatisches Weiter am Ende). */
+    function watchReplay(replay: Replay, what?: string) {
+      browsing = true;
+      replaySession = true;
+      void startNext(true, replay, what);
+    }
+
+    /**
+     * Replay-Ansicht (aus Statistik, nach dem Spiel, Datei, „Replay ansehen“): Titel „Replay“,
+     * kein Autoplay – jedes Replay bleibt am Ende stehen. Sonst KI-Arena: auch beim Blättern
+     * durch gespeicherte Spiele geht es automatisch weiter.
+     */
+    let replaySession = !!opts.replay;
+    const stopsAtEnd = (cur: Current) => replaySession && cur.kind === 'replay';
+
+    /** Wird gerade bewusst ein Replay angesehen (und nicht die laufende KI-Arena)? */
+    function inReplayMode(): boolean {
+      return replaySession && current?.kind === 'replay';
+    }
+
+    /** Titel, Replay-ID, Spielerzahl, Fortschritt und Speichern-Button passend zum aktuellen Spiel. */
+    function updateHud() {
+      const replayMode = inReplayMode();
+      titleEl.textContent = replayMode ? 'Replay' : 'KI-Arena';
+      const id = currentId();
+      idBtn.disabled = !id;
+      idBtn.title = id ? `Replay-ID ${id} – klicken zum Kopieren` : 'Keine Replay-ID';
+      // Spielerzahl gilt nur für die Live-Spiele der KI-Arena
+      localControls.classList.toggle('hidden', settings.mode !== 'local' || replayMode);
+      saveBtn.disabled = !(current?.replay || (current?.kind === 'live' && current.recorder?.valid));
+      const cur = current;
+      const seekable = cur?.kind === 'replay';
+      progress.disabled = !seekable;
+      progress.max = String(seekable ? cur.opened!.ticks : Math.max(1, cur?.state.tick ?? 1));
+      totalEl.textContent = seekable ? formatTime(cur.opened!.ticks * cur.state.config.tickMs) : 'live';
+      void updateNavButtons();
+    }
+
+    /** Replay des aktuellen Spiels (bei Live-Spielen der bisherige Verlauf). */
+    function currentReplay(): Replay | null {
+      const cur = current;
+      if (!cur) return null;
+      if (cur.replay) return cur.replay;
+      if (cur.kind !== 'live' || !cur.recorder || cur.recorder.length === 0) return null;
+      return cur.recorder.build(cur.id ?? gameId(cur.state.seed), new Date().toISOString(), cur.state);
+    }
+
+    function saveCurrent() {
+      const replay = currentReplay();
+      if (replay) downloadReplay(replay);
+    }
+
+    async function loadFile() {
+      try {
+        const replay = await pickReplayFile();
+        if (replay && !closed) watchReplay(replay, 'Replay-Datei');
+      } catch (err) {
+        showMessage(err instanceof Error ? err.message : String(err));
+        setTimeout(() => showMessage(null), 5000);
+      }
+    }
+
+    function copyId() {
+      const id = currentId();
+      if (!id) return;
+      void navigator.clipboard?.writeText(id).then(
+        () => {
+          showToast(`ID ${id} kopiert`);
+        },
+        () => {},
+      );
+    }
+
+    let toastTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Kurze Meldung oben im Spielfeld (z. B. „kopiert“). */
+    function showToast(text: string) {
+      clearTimeout(toastTimer);
+      toastEl.textContent = text;
+      toastEl.classList.remove('hidden');
+      toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 1800);
+    }
+
+    /** Einen Tick zurück (nur Replays, pausiert); der Schritt läuft dabei sichtbar rückwärts ab. */
     function stepBack() {
       const cur = current;
       if (!cur || cur.kind !== 'replay') return;
       if (!paused) setPaused(true);
-      if (cur.state.tick === 0) return;
-      const target = cur.state.tick - 1;
-      let from = -1;
-      for (const t of cur.keyframes!.keys()) if (t <= target && t > from) from = t;
-      const state = restoreSnapshot(cur.keyframes!.get(from)!);
-      while (state.tick < target) {
-        cur.opened!.prepare(state);
-        step(state, cur.opened!.actionsAt(state.tick));
-      }
-      cur.state = state;
-      clearTimeout(nextTimer);
-      resultsEl.classList.add('hidden');
-      renderer.particles.clear();
-      camera.setState(state);
-      markTick(state, state.config.tickMs);
-      renderPlayers();
+      settleDisplay();
+      doBackTick(cur);
       updateStepButtons();
     }
 
@@ -500,43 +851,51 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
     function updateStepButtons() {
       const replay = current?.kind === 'replay';
       backBtn.disabled = !replay;
+      reverseBtn.disabled = !replay;
+      reverseBtn.title = replay ? 'Rückwärts abspielen (R)' : 'Nur bei Replays – Live-Spiele lassen sich nicht rückwärts abspielen';
       backBtn.title = replay
-        ? 'Einen Tick zurück (Komma-Taste); pausiert das Spiel'
-        : 'Nur bei Replays – Live-Spiele lassen sich nicht zurückdrehen (über „◀ Vorheriges“ als Replay ansehen)';
+        ? 'Einen Tick zurück (Komma)'
+        : 'Nur bei Replays – Live-Spiele lassen sich nicht zurückdrehen (über „Vorheriges Spiel“ als Replay ansehen)';
+      updateTransport();
     }
 
     /** Genau einen Tick weiter (pausiert dabei). Wartet kurz auf die KIs, damit sie wie im Spiel ziehen. */
     async function stepOnce() {
       if (!paused) setPaused(true);
+      reverse = false;
+      settleDisplay();
       const cur = current;
-      if (!cur || cur.state.status !== 'running') return;
+      if (!cur || cur.state.status !== 'running') {
+        updateStepButtons();
+        return;
+      }
       const started = performance.now();
       while (cur.driver && !cur.driver.ready && performance.now() - started < 1000) {
         await new Promise((r) => setTimeout(r, 15));
       }
       if (cur === current && paused) {
-        doTick(cur);
-        // Neuen Zustand sofort zeigen statt hinzugleiten (wie beim Tick zurück)
+        // Ausgangszustand für die Animation festhalten, dann wie im Spiel hingleiten
         settleMotion(cur.state);
+        doTick(cur);
       }
       updateStepButtons();
     }
 
     /** Startet das nächste Spiel im aktuellen Modus. `force`: laufendes Spiel abbrechen. */
-    async function startNext(force: boolean, replay?: Replay) {
+    async function startNext(force: boolean, replay?: Replay, what?: string) {
       const my = ++token;
-      clearTimeout(nextTimer);
+      cancelNext();
       clock?.stop();
       if (current?.driver && (force || current.state.status === 'running')) void current.driver.finish(current.state);
       resultsEl.classList.add('hidden');
       let next: Current | null = null;
       try {
-        if (replay) next = replayCurrent(replay, settings.mode === 'global' ? 'Turnier-Replay' : 'Gespeichertes Spiel');
+        if (replay) next = replayCurrent(replay, what ?? (settings.mode === 'global' ? 'Turnier-Replay' : 'Gespeichertes Spiel'));
         else if (pendingReplay) {
           const r = pendingReplay;
           pendingReplay = null;
           browsing = true;
-          next = replayCurrent(r, 'Replay aus der Statistik');
+          next = replayCurrent(r, opts.label ?? 'Replay aus der Statistik');
         } else next = settings.mode === 'global' ? await nextReplay() : await nextLive();
       } catch (err) {
         showMessage(`Fehler: ${err instanceof Error ? err.message : err}`);
@@ -549,6 +908,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       if (!next) return;
       showMessage(null);
       current = next;
+      reverse = false;
       gameNo++;
       renderer.particles.clear();
       camera.setState(next.state);
@@ -556,6 +916,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       renderPlayers();
       void updateNavButtons();
       updateStepButtons();
+      updateHud();
       next.driver?.request(next.state);
       restartClock();
     }
@@ -571,7 +932,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
           opened,
           replay,
           label: `${what} · ${date}`,
-          keyframes: new Map([[0, takeSnapshot(opened.state)]]),
+          keyframes: new Map([[0, cloneState(opened.state)]]),
         };
       } catch (err) {
         showMessage(err instanceof Error ? err.message : String(err));
@@ -701,6 +1062,19 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         case 'Comma':
           stepBack();
           break;
+        case 'KeyR':
+          setReverse(!reverse);
+          break;
+        case 'Home':
+          seekTo(0);
+          seekDone(false);
+          break;
+        case 'End':
+          if (current?.kind === 'replay') {
+            seekTo(current.opened!.ticks);
+            seekDone(false);
+          }
+          break;
         case 'KeyF':
           camera.fit();
           break;
@@ -739,6 +1113,10 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       if (current) {
         const prefs = getPrefs();
         timeEl.textContent = formatTime(current.state.tick * current.state.config.tickMs);
+        if (!seeking) {
+          if (current.kind === 'live') progress.max = String(Math.max(1, current.state.tick));
+          progress.value = String(current.state.tick);
+        }
         music.setIntensity(gameIntensity(current.state));
         // Nitro-Anzeigen der Spielerliste
         const nitroMax = Math.max(1, current.state.timing.nitroMax);
@@ -748,15 +1126,15 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
           el.style.width = `${Math.round((s.alive ? s.nitro / nitroMax : 0) * 100)}%`;
           el.classList.toggle('active', s.alive && s.nitroActive);
         }
-        renderer.render(current.state, {
+        renderer.render(current.display ?? current.state, {
           camera: camera.update(renderer.cssWidth, renderer.cssHeight, dt, now),
           showNames: prefs.showNames,
           glow: prefs.glow,
           time: now,
         });
       }
-      const showOverview = !camera.isOverview;
-      if (overviewBtn.classList.contains('hidden') === showOverview) overviewBtn.classList.toggle('hidden', !showOverview);
+      if (nextAt !== null) updateCountdown();
+      if (overviewBtn.disabled !== camera.isOverview) overviewBtn.disabled = camera.isOverview;
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
@@ -767,7 +1145,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
     return () => {
       closed = true;
       token++;
-      clearTimeout(nextTimer);
+      cancelNext();
       clock?.stop();
       if (current?.driver) void current.driver.finish(current.state);
       cancelAnimationFrame(raf);
@@ -775,6 +1153,8 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       camera.dispose();
       stopNav();
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
   };
 }

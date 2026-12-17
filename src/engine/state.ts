@@ -20,12 +20,12 @@ export interface PlayerInit {
   aiId?: string;
 }
 
-export type ExtraType = 'triple' | 'shield' | 'heavy' | 'rapid';
-export const EXTRA_TYPES: readonly ExtraType[] = ['triple', 'shield', 'heavy', 'rapid'];
+export type ItemType = 'triple' | 'shield' | 'heavy' | 'rapid';
+export const ITEM_TYPES: readonly ItemType[] = ['triple', 'shield', 'heavy', 'rapid'];
 
 export interface SnakeStats {
   shots: number;
-  extras: Record<ExtraType, number>;
+  items: Record<ItemType, number>;
   segmentsDestroyed: number;
   kills: number;
   /** Davon Kopftreffer mit Heavy Shot. */
@@ -40,13 +40,25 @@ export interface SnakeStats {
   errorTicks: number;
 }
 
-/** Aktive Effekte: verbleibende Ticks. */
+/**
+ * Aktive Effekte: verbleibendes Budget in Ticks (0 = inaktiv). Es sinkt um 1 pro Tick; Schuss-Items
+ * (Triple, Heavy, Rapid) sinken zusätzlich bei jedem Einsatz (`Timing.tripleCost` usw.).
+ */
 export interface SnakeEffects {
   triple: number;
   shield: number;
   heavy: number;
   /** Rapid Fire: kürzere Nachladezeit. */
   rapid: number;
+}
+
+/** Items, die sich beim Schießen verbrauchen. */
+export type ShotItemType = Exclude<ItemType, 'shield'>;
+
+/** Verbleibende Einsätze eines Schuss-Items (Salven, Heavy-Projektile bzw. Rapid-Schüsse). */
+export function itemUsesLeft(timing: Timing, fx: SnakeEffects, type: ShotItemType): number {
+  const cost = type === 'triple' ? timing.tripleCost : type === 'heavy' ? timing.heavyCost : timing.rapidCost;
+  return Math.ceil(fx[type] / Math.max(1, cost));
 }
 
 export interface SnakeState {
@@ -99,9 +111,9 @@ export interface Projectile {
   traveled: number;
 }
 
-export interface ExtraItem {
+export interface Item {
   id: number;
-  type: ExtraType;
+  type: ItemType;
   x: number;
   y: number;
   spawnTick: number;
@@ -142,9 +154,9 @@ export interface GameState {
   grid: Grid;
   snakes: SnakeState[];
   projectiles: Projectile[];
-  extras: ExtraItem[];
-  /** Tick, an dem das nächste Extra erscheinen soll (-1 = keine Extras). */
-  nextExtraTick: number;
+  items: Item[];
+  /** Tick, an dem das nächste Item erscheinen soll (-1 = keine Items). */
+  nextItemTick: number;
   /** Anzahl bereits geschlossener Sudden-Death-Ringe. */
   suddenDeathRings: number;
   nextEntityId: number;
@@ -243,15 +255,15 @@ export function createGame(
     grid,
     snakes: [],
     projectiles: [],
-    extras: [],
-    nextExtraTick: -1,
+    items: [],
+    nextItemTick: -1,
     suddenDeathRings: 0,
     nextEntityId: 1,
     status: 'running',
     endTick: null,
   };
-  if (timing.extraInterval > 0) {
-    state.nextExtraTick = Math.round(timing.extraInterval * (0.5 + rng.next() * 0.5));
+  if (timing.itemInterval > 0) {
+    state.nextItemTick = Math.round(timing.itemInterval * (0.5 + rng.next() * 0.5));
   }
   players.forEach((p, i) => addSnake(state, p, starts[i]!));
   return state;
@@ -283,7 +295,7 @@ export function addSnake(state: GameState, player: PlayerInit, spawn: Spawn): Sn
     nitroActive: false,
     stats: {
       shots: 0,
-      extras: { triple: 0, shield: 0, heavy: 0, rapid: 0 },
+      items: { triple: 0, shield: 0, heavy: 0, rapid: 0 },
       segmentsDestroyed: 0,
       kills: 0,
       heavyKills: 0,

@@ -5,6 +5,8 @@ import { recordLocalGame } from '../../stats/localStore';
 import { getActiveProfile, profileStatsId } from '../../stats/profiles';
 import { buildRecord, gameId } from '../../stats/record';
 import { ReplayRecorder } from '../../stats/replay';
+import type { Replay } from '../../stats/types';
+import { downloadReplay } from '../replayFiles';
 import { CAUSE_TEXT, GameView } from '../gameView';
 import type { Nav, Screen } from '../nav';
 import { alertBanner, lobbyScreen } from './lobby';
@@ -83,18 +85,26 @@ export function netGameScreen(session: NetSession): Screen {
       if (profile && mine && mine.name === profile.name) humans.set(mine.id, profileStatsId(profile.name));
       const id = gameId(s.seed);
       const time = new Date().toISOString();
-      recordLocalGame(buildRecord(id, time, s, new Map(), new Map(), humans), recorder?.build(id, time, s) ?? null);
+      lastReplay = recorder?.build(id, time, s) ?? null;
+      recordLocalGame(buildRecord(id, time, s, new Map(), new Map(), humans), lastReplay);
+    };
+    /** Replay des zuletzt beendeten Spiels (zum Speichern als Datei). */
+    let lastReplay: Replay | null = null;
+    const saveButton = () => {
+      const replay = lastReplay;
+      return replay ? [{ label: 'Replay speichern', onClick: () => downloadReplay(replay) }] : [];
     };
 
     const showOver = () => {
       recordOver();
       if (session.role === 'host') {
         view.showResults([
+          ...saveButton(),
           { label: 'Spiel schließen', onClick: () => void leave() },
           { label: 'Zurück zur Lobby', onClick: () => session.backToLobby(), primary: true },
         ]);
       } else {
-        view.showResults([{ label: 'Verlassen', onClick: () => void leave() }], 'Warte auf den Host …');
+        view.showResults([...saveButton(), { label: 'Verlassen', onClick: () => void leave() }], 'Warte auf den Host …');
       }
     };
 
@@ -178,9 +188,9 @@ export function netGameScreen(session: NetSession): Screen {
     const onKeyUp = (e: KeyboardEvent) => {
       if (session.localKey(e)) e.preventDefault();
     };
-    // Fokus weg: keyup kommt nicht mehr an – alle Richtungen (und damit Nitro) loslassen
+    // Fokus weg: keyup kommt nicht mehr an – alle Richtungen (und damit Nitro) und die Schusstaste loslassen
     const onBlur = () => {
-      for (const code of ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft']) {
+      for (const code of ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'Space']) {
         session.localKey({ type: 'keyup', code, repeat: false } as KeyboardEvent);
       }
     };

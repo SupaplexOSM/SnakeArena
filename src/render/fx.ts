@@ -1,10 +1,10 @@
-import { DX, DY, type ExtraType, type GameState, type TickEvents } from '../engine';
+import { DX, DY, type ItemType, type GameState, type TickEvents } from '../engine';
 
 /** Farbe der Nitro-Effekte. */
 export const NITRO_COLOR = '#7fd8ff';
 import type { Particles } from './particles';
 
-export const EXTRA_COLORS: Record<ExtraType, string> = {
+export const ITEM_COLORS: Record<ItemType, string> = {
   triple: '#ffe600',
   shield: '#00e5ff',
   heavy: '#ff2a2a',
@@ -12,7 +12,7 @@ export const EXTRA_COLORS: Record<ExtraType, string> = {
   rapid: '#b36bff',
 };
 
-export const EXTRA_LABELS: Record<ExtraType, string> = {
+export const ITEM_LABELS: Record<ItemType, string> = {
   triple: 'Triple',
   shield: 'Schild',
   heavy: 'Heavy',
@@ -45,7 +45,7 @@ export function spawnEventEffects(particles: Particles, state: GameState, ev: Ti
     if (s) particles.ring(s.x, s.y, NITRO_COLOR, 1.6, 0.3);
   }
   for (const p of ev.pickups) {
-    particles.ring(p.x, p.y, EXTRA_COLORS[p.type], 2, 0.4);
-    particles.burst(p.x, p.y, EXTRA_COLORS[p.type], 14, 8, 0.7);
+    particles.ring(p.x, p.y, ITEM_COLORS[p.type], 2, 0.4);
+    particles.burst(p.x, p.y, ITEM_COLORS[p.type], 14, 8, 0.7);
   }
 }

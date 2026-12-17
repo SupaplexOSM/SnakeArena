@@ -29,7 +29,7 @@ export interface RawSnake {
   /** Nitro-Ladung in Ticks Fahrzeit. */
   nitro: number;
   nitro_active: boolean;
-  stats: { shots: number; kills: number; heavy_kills: number; segments_destroyed: number; extras: Record<string, number> };
+  stats: { shots: number; kills: number; heavy_kills: number; segments_destroyed: number; items: Record<string, number> };
   death_cause: string | null;
 }
 
@@ -43,7 +43,7 @@ export interface RawState {
   cells: number[];
   snakes: RawSnake[];
   projectiles: { id: number; owner: number; x: number; y: number; dir: number; heavy: boolean }[];
-  extras: { id: number; type: string; x: number; y: number; ttl: number }[];
+  items: { id: number; type: string; x: number; y: number; ttl: number }[];
   sudden_death: { enabled: boolean; active: boolean; closed_rings: number; next_ring_tick: number };
 }
 
@@ -97,12 +97,12 @@ export function encodeState(state: GameState): RawState {
         kills: s.stats.kills,
         heavy_kills: s.stats.heavyKills,
         segments_destroyed: s.stats.segmentsDestroyed,
-        extras: { ...s.stats.extras },
+        items: { ...s.stats.items },
       },
       death_cause: s.deathCause,
     })),
     projectiles: state.projectiles.map((p) => ({ id: p.id, owner: p.owner, x: p.x, y: p.y, dir: p.dir, heavy: p.heavy })),
-    extras: state.extras.map((e) => ({ id: e.id, type: e.type, x: e.x, y: e.y, ttl: e.expireTick - state.tick })),
+    items: state.items.map((e) => ({ id: e.id, type: e.type, x: e.x, y: e.y, ttl: e.expireTick - state.tick })),
     sudden_death: {
       enabled: sd.enabled,
       active: sd.active,

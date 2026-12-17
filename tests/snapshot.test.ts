@@ -26,7 +26,7 @@ function randomActions(rng: Rng, n: number): Action[] {
 
 describe('Snapshot', () => {
   it('ein wiederhergestellter Zustand läuft identisch weiter (auch nach JSON)', () => {
-    const a = createGame({ width: 50, height: 40, extras: 'frequent', wrap: true }, players(4), 77);
+    const a = createGame({ width: 50, height: 40, items: 'frequent', wrap: true }, players(4), 77);
     const rng = new Rng(3);
     for (let i = 0; i < 40; i++) step(a, randomActions(rng, 4));
     const b = restoreSnapshot(JSON.parse(JSON.stringify(takeSnapshot(a))));

@@ -142,7 +142,14 @@ export function createTouchControls(): TouchControls {
   const arrow = arrowButton;
   const leftSide = arrow('ArrowLeft', 'Links', 'side');
   const rightSide = arrow('ArrowRight', 'Rechts', 'side');
-  const shoot = keyButton('touch-shoot', 'Schießen', 'Space', ' ', 'Schuss');
+  // Halten = Dauerfeuer
+  const shoot = touchButton(
+    'touch-shoot',
+    'Schießen',
+    'Schuss',
+    () => sendKey('keydown', 'Space', ' '),
+    () => sendKey('keyup', 'Space', ' '),
+  );
   const left = h('div', { class: 'touch-col touch-left' }, arrow('ArrowUp', 'Hoch', 'up'), leftSide, arrow('ArrowDown', 'Runter', 'down'));
   const right = h('div', { class: 'touch-col touch-right' }, arrow('ArrowUp', 'Hoch', 'up'), rightSide, arrow('ArrowDown', 'Runter', 'down'));
   const top = h(

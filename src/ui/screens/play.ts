@@ -1,7 +1,7 @@
 import { AiDriver } from '../../ai/driver';
 import {
-  EXTRA_TYPES,
-  applyExtra,
+  ITEM_TYPES,
+  applyItem,
   createGame,
   randomSeed,
   step,
@@ -15,10 +15,12 @@ import { recordLocalGame } from '../../stats/localStore';
 import { profileStatsId } from '../../stats/profiles';
 import { buildRecord, gameId } from '../../stats/record';
 import { ReplayRecorder } from '../../stats/replay';
+import type { Replay } from '../../stats/types';
 import { TickClock } from '../../game/tickClock';
 import { CAUSE_TEXT, GameView } from '../gameView';
 import type { Nav, Screen } from '../nav';
 import { portraitBlocked } from '../touchControls';
+import { arenaScreen } from './arena';
 import { menuScreen } from './menu';
 
 export interface PlayOptions {
@@ -72,6 +74,8 @@ export function playScreen(opts: PlayOptions): Screen {
     let recorded = true;
     /** Aufzeichnung fürs Replay in der Statistik. */
     let recorder: ReplayRecorder | null = null;
+    /** Replay des zuletzt beendeten Spiels (für den Replay-Button im Ergebnis). */
+    let lastReplay: Replay | null = null;
     if (debug) {
       // Spielzustand für die Browser-Konsole
       Object.defineProperty(window, '__snakeArena', { configurable: true, get: () => state });
@@ -100,6 +104,7 @@ export function playScreen(opts: PlayOptions): Screen {
       const time = new Date().toISOString();
       const id = gameId(snapshot.seed);
       const replay = recorder?.build(id, time, snapshot) ?? null;
+      lastReplay = replay;
       void done.then((bots) => recordLocalGame(buildRecord(id, time, snapshot, bots, new Map(), humans), replay));
     }
 
@@ -187,10 +192,28 @@ export function playScreen(opts: PlayOptions): Screen {
     function showGameOver() {
       phase = 'over';
       clock?.stop();
+      lastReplay = null;
       finishAndRecord();
+      const replay = lastReplay;
       view.showResults([
         { label: 'Einstellungen', onClick: () => opts.onExit() },
         { label: 'Menü', onClick: () => nav.go(menuScreen) },
+        ...(replay
+          ? [
+              {
+                label: 'Replay',
+                onClick: () =>
+                  nav.go(
+                    arenaScreen({
+                      replay,
+                      source: 'local',
+                      label: 'Letztes Spiel',
+                      back: { label: 'Nochmal spielen', go: () => nav.go(playScreen(opts)) },
+                    }),
+                  ),
+              },
+            ]
+          : []),
         { label: 'Nochmal', onClick: () => void newGame(), primary: true },
       ]);
     }
@@ -253,9 +276,9 @@ export function playScreen(opts: PlayOptions): Screen {
       }
       // Tab ist im Splitscreen eine Schusstaste und darf auch sonst nicht den Fokus wandern lassen
       if (split && e.code === 'Tab' && phase !== 'over') e.preventDefault();
-      if (debug && humanId !== null && /^Digit[1-9]$/.test(e.code) && Number(e.code.slice(5)) <= EXTRA_TYPES.length && state.snakes[humanId]!.alive) {
+      if (debug && humanId !== null && /^Digit[1-9]$/.test(e.code) && Number(e.code.slice(5)) <= ITEM_TYPES.length && state.snakes[humanId]!.alive) {
         recorder = null; // Eingriff von außen: Replay wäre nicht mehr reproduzierbar
-        applyExtra(state, state.snakes[humanId]!, EXTRA_TYPES[Number(e.code.slice(5)) - 1]!);
+        applyItem(state, state.snakes[humanId]!, ITEM_TYPES[Number(e.code.slice(5)) - 1]!);
         return;
       }
       if (view.handleViewKey(e)) return;

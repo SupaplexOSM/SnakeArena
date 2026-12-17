@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { RIGHT } from '../src/engine';
 import { KeyboardInput, SPLIT_KEYS } from '../src/game/input';
 
-const key = (code: string) => ({ code, repeat: false }) as KeyboardEvent;
+const key = (code: string, type = 'keydown') => ({ code, type, repeat: false }) as KeyboardEvent;
 
 describe('Splitscreen-Tastenbelegung', () => {
   it('trennt WASD/linke Schusstasten von Pfeilen/rechten Schusstasten', () => {
@@ -30,5 +30,34 @@ describe('Splitscreen-Tastenbelegung', () => {
     expect(a2.shoot).toBe(true);
     expect(a1.turn).toBe(a2.turn);
     expect(a1.turn).not.toBe(0);
+  });
+});
+
+describe('Dauerfeuer', () => {
+  it('gehaltene Schusstaste schießt weiter, Antippen gibt Einzelschüsse', () => {
+    const input = new KeyboardInput(() => RIGHT);
+    input.handleKey(key('Space'));
+    expect(input.nextAction(RIGHT).shoot).toBe(true);
+    expect(input.nextAction(RIGHT).shoot).toBe(true);
+    input.handleKeyUp(key('Space', 'keyup'));
+    expect(input.nextAction(RIGHT).shoot).toBe(false);
+    // Antippen zwischen zwei Ticks schießt trotzdem (genau einmal)
+    input.handleKey(key('Space'));
+    input.handleKeyUp(key('Space', 'keyup'));
+    expect(input.nextAction(RIGHT).shoot).toBe(true);
+    expect(input.nextAction(RIGHT).shoot).toBe(false);
+  });
+
+  it('übers Netz und beim Fokusverlust', () => {
+    const input = new KeyboardInput(() => RIGHT);
+    input.apply({ k: 'shoot' });
+    input.nextAction(RIGHT);
+    expect(input.nextAction(RIGHT).shoot).toBe(true);
+    input.apply({ k: 'shoot', up: true });
+    expect(input.nextAction(RIGHT).shoot).toBe(false);
+    input.apply({ k: 'shoot' });
+    input.releaseKeys();
+    input.nextAction(RIGHT);
+    expect(input.nextAction(RIGHT).shoot).toBe(false);
   });
 });

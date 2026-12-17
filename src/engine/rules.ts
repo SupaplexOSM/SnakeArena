@@ -1,13 +1,13 @@
 import { RULES } from './config';
 import {
-  EXTRA_TYPES,
+  ITEM_TYPES,
   cellIndex,
   clearCell,
   linkBit,
   offsetPos,
   ringOf,
   stepPos,
-  type ExtraType,
+  type ItemType,
   type GameState,
   type Projectile,
   type SnakeState,
@@ -49,7 +49,7 @@ export interface CellEvent {
 
 export interface PickupEvent {
   id: number;
-  type: ExtraType;
+  type: ItemType;
   x: number;
   y: number;
 }
@@ -96,12 +96,13 @@ function emptyEvents(tick: number): TickEvents {
  * 3. Projektile fliegen (2 Felder) und treffen Wände/Köpfe – vor der Bewegung, damit ein Schuss
  *    auf eine Wand direkt vor dem Kopf noch rettet. Heavy-Projektile zünden zusätzlich, sobald sie
  *    neben einem ungeschützten Gegnerkopf sind; ihre Explosion (3×3) ist für Gegnerköpfe tödlich.
- * 4. Schlangen bewegen sich gleichzeitig, Kollisionen (mit Schild-Regeln); Extras einsammeln.
+ * 4. Schlangen bewegen sich gleichzeitig, Kollisionen (mit Schild-Regeln); Items einsammeln.
  *    Fährt ein Kopf dabei in ein Feld, das ein Heavy-Projektil in diesem Tick durchflogen hat
  *    (gekreuzte Bahnen), zählt das als Treffer.
- * 4b. Schlangen mit Nitro machen einen zweiten Schritt (wieder mit Kollisionen und Extras)
- * 5. Effekte laufen ab, Nitro wird verbraucht bzw. lädt nach
- * 6. Extras verfallen bzw. erscheinen neu
+ * 4b. Schlangen mit Nitro machen einen zweiten Schritt (wieder mit Kollisionen und Items)
+ * 5. Effekte laufen ab (Schuss-Items nur langsam, sie verbrauchen sich v. a. beim Einsatz),
+ *    Nitro wird verbraucht bzw. lädt nach
+ * 6. Items verfallen bzw. erscheinen neu
  * 7. Sudden Death schließt ggf. den nächsten Ring
  * 8. Spielende prüfen
  *
@@ -160,9 +161,16 @@ export function step(state: GameState, actions: ReadonlyArray<Action | undefined
       fire(state, s, ev);
       s.burstLeft--;
     } else if (wantsShot && s.shootCooldown === 0) {
+      const t = state.timing;
+      const rapid = s.effects.rapid > 0;
       fire(state, s, ev);
-      s.shootCooldown = s.effects.rapid > 0 ? state.timing.rapidCooldown : state.timing.shootCooldown;
-      if (s.effects.triple > 0) s.burstLeft = RULES.tripleBurst - 1;
+      s.shootCooldown = rapid ? t.rapidCooldown : t.shootCooldown;
+      // Schuss-Items verbrauchen sich beim Einsatz (Heavy je Projektil, siehe `fire`)
+      if (rapid) s.effects.rapid = Math.max(0, s.effects.rapid - t.rapidCost);
+      if (s.effects.triple > 0) {
+        s.burstLeft = RULES.tripleBurst - 1;
+        s.effects.triple = Math.max(0, s.effects.triple - t.tripleCost);
+      }
     }
   }
 
@@ -173,14 +181,14 @@ export function step(state: GameState, actions: ReadonlyArray<Action | undefined
   const boosting = state.snakes.filter((s) => s.alive && s.nitroActive);
   moveSnakes(state, ev, kill, state.snakes.filter((s) => s.alive));
   heavyCrossings(state, heavyTrail, ev, kill);
-  collectExtras(state, ev);
+  collectItems(state, ev);
   // 4b. Nitro: zusätzliche Schritte in derselben Richtung
-  for (let extra = 1; extra < RULES.nitroSpeed; extra++) {
+  for (let sub = 1; sub < RULES.nitroSpeed; sub++) {
     const movers = boosting.filter((s) => s.alive);
     if (movers.length === 0) break;
     moveSnakes(state, ev, kill, movers);
     heavyCrossings(state, heavyTrail, ev, kill);
-    collectExtras(state, ev);
+    collectItems(state, ev);
   }
 
   // 5. Effekte laufen ab, Nitro verbrauchen bzw. aufladen
@@ -200,12 +208,12 @@ export function step(state: GameState, actions: ReadonlyArray<Action | undefined
     }
   }
 
-  // 6. Extras verfallen / erscheinen
-  state.extras = state.extras.filter((e) => e.expireTick > state.tick);
-  if (state.nextExtraTick >= 0 && state.tick >= state.nextExtraTick) {
-    spawnExtra(state);
-    const interval = state.timing.extraInterval;
-    state.nextExtraTick = state.tick + Math.max(1, Math.round(interval * (0.5 + state.rng.next())));
+  // 6. Items verfallen / erscheinen
+  state.items = state.items.filter((e) => e.expireTick > state.tick);
+  if (state.nextItemTick >= 0 && state.tick >= state.nextItemTick) {
+    spawnItem(state);
+    const interval = state.timing.itemInterval;
+    state.nextItemTick = state.tick + Math.max(1, Math.round(interval * (0.5 + state.rng.next())));
   }
 
   // 7. Sudden Death
@@ -236,11 +244,11 @@ export function step(state: GameState, actions: ReadonlyArray<Action | undefined
 }
 
 /**
- * Wendet ein eingesammeltes Extra an. Verschiedene Extras wirken gleichzeitig; ein weiteres
- * Extra derselben Art verlängert die Restzeit.
+ * Wendet ein eingesammeltes Item an. Verschiedene Items wirken gleichzeitig; ein weiteres
+ * Item derselben Art erhöht das Budget (Schild: verlängert die Restzeit).
  */
-export function applyExtra(state: GameState, s: SnakeState, type: ExtraType): void {
-  s.stats.extras[type]++;
+export function applyItem(state: GameState, s: SnakeState, type: ItemType): void {
+  s.stats.items[type]++;
   switch (type) {
     case 'triple':
       s.effects.triple += state.timing.triple;
@@ -261,6 +269,7 @@ export function applyExtra(state: GameState, s: SnakeState, type: ExtraType): vo
 
 function fire(state: GameState, s: SnakeState, ev: TickEvents): void {
   const heavy = s.effects.heavy > 0;
+  if (heavy) s.effects.heavy = Math.max(0, s.effects.heavy - state.timing.heavyCost);
   state.projectiles.push({ id: state.nextEntityId++, owner: s.id, x: s.x, y: s.y, dir: s.dir, heavy, traveled: 0 });
   s.stats.shots++;
   ev.shots.push({ owner: s.id, x: s.x, y: s.y, dir: s.dir, heavy });
@@ -448,16 +457,16 @@ function destroyCell(state: GameState, i: number, by: number, ev: TickEvents): v
   if (by >= 0) state.snakes[by]!.stats.segmentsDestroyed++;
 }
 
-/** Sammelt Extras unter den Köpfen ein. */
-function collectExtras(state: GameState, ev: TickEvents): void {
+/** Sammelt Items unter den Köpfen ein. */
+function collectItems(state: GameState, ev: TickEvents): void {
   for (const s of state.snakes) {
     if (!s.alive) continue;
-    const idx = state.extras.findIndex((e) => e.x === s.x && e.y === s.y);
+    const idx = state.items.findIndex((e) => e.x === s.x && e.y === s.y);
     if (idx < 0) continue;
-    const extra = state.extras[idx]!;
-    state.extras.splice(idx, 1);
-    applyExtra(state, s, extra.type);
-    ev.pickups.push({ id: s.id, type: extra.type, x: extra.x, y: extra.y });
+    const item = state.items[idx]!;
+    state.items.splice(idx, 1);
+    applyItem(state, s, item.type);
+    ev.pickups.push({ id: s.id, type: item.type, x: item.x, y: item.y });
   }
 }
 
@@ -555,11 +564,11 @@ function moveSnakes(state: GameState, ev: TickEvents, kill: KillFn, movers: Snak
   }
 }
 
-function spawnExtra(state: GameState): void {
+function spawnItem(state: GameState): void {
   const { grid, rng } = state;
   const alive = state.snakes.filter((s) => s.alive);
-  const maxExtras = 2 + Math.floor(state.snakes.length / 2);
-  if (state.extras.length >= maxExtras) return;
+  const maxItems = 2 + Math.floor(state.snakes.length / 2);
+  if (state.items.length >= maxItems) return;
   // Nicht in geschlossenen oder demnächst schließenden Ringen.
   const minRing = state.timing.suddenDeathStart >= 0 ? state.suddenDeathRings + 1 : 0;
   for (let attempt = 0; attempt < 60; attempt++) {
@@ -567,15 +576,15 @@ function spawnExtra(state: GameState): void {
     const y = rng.int(grid.height);
     if (grid.kind[cellIndex(grid, x, y)] !== CELL_EMPTY) continue;
     if (ringOf(grid, x, y) < minRing) continue;
-    if (state.extras.some((e) => e.x === x && e.y === y)) continue;
-    if (alive.some((s) => Math.max(Math.abs(s.x - x), Math.abs(s.y - y)) < RULES.extraSafeDistance)) continue;
-    state.extras.push({
+    if (state.items.some((e) => e.x === x && e.y === y)) continue;
+    if (alive.some((s) => Math.max(Math.abs(s.x - x), Math.abs(s.y - y)) < RULES.itemSafeDistance)) continue;
+    state.items.push({
       id: state.nextEntityId++,
-      type: rng.pick(EXTRA_TYPES),
+      type: rng.pick(ITEM_TYPES),
       x,
       y,
       spawnTick: state.tick,
-      expireTick: state.tick + state.timing.extraLifetime,
+      expireTick: state.tick + state.timing.itemLifetime,
     });
     return;
   }
@@ -595,7 +604,7 @@ function closeRing(state: GameState, ring: number, ev: TickEvents, kill: KillFn)
     if (s.alive && ringOf(grid, s.x, s.y) <= ring) kill(s, 'suddendeath', null);
   }
   state.projectiles = state.projectiles.filter((p) => ringOf(grid, p.x, p.y) > ring);
-  state.extras = state.extras.filter((e) => ringOf(grid, e.x, e.y) > ring);
+  state.items = state.items.filter((e) => ringOf(grid, e.x, e.y) > ring);
   ev.suddenDeathRing = ring;
 }
 

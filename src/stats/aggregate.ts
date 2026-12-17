@@ -1,4 +1,4 @@
-import { EXTRA_TYPES, type ExtraType } from '../engine';
+import { ITEM_TYPES, type ItemType } from '../engine';
 import { isHumanId } from './profiles';
 import type { GameRecord } from './types';
 
@@ -29,7 +29,7 @@ export interface AiStats {
   deathCauses: Record<string, number>;
   /** Spiele, die bis zum Ende überlebt wurden. */
   survived: number;
-  extras: Record<ExtraType, number>;
+  items: Record<ItemType, number>;
   shots: number;
   kills: number;
   /** Kills durch Heavy-Shot-Kopftreffer (fehlt in älteren Daten). */
@@ -80,7 +80,7 @@ function emptyAi(id: string, name: string): AiStats {
     histogram: new Array(11).fill(0),
     deathCauses: {},
     survived: 0,
-    extras: Object.fromEntries(EXTRA_TYPES.map((t) => [t, 0])) as Record<ExtraType, number>,
+    items: Object.fromEntries(ITEM_TYPES.map((t) => [t, 0])) as Record<ItemType, number>,
     shots: 0,
     kills: 0,
     heavyKills: 0,
@@ -127,8 +127,8 @@ export function addGame(agg: AggregateFile, game: GameRecord): void {
     s.histogram[Math.round(p.winPercent / 10)]!++;
     if (p.deathCause) s.deathCauses[p.deathCause] = (s.deathCauses[p.deathCause] ?? 0) + 1;
     else s.survived++;
-    // ältere Daten kennen neuere Extras noch nicht
-    for (const t of EXTRA_TYPES) s.extras[t] = (s.extras[t] ?? 0) + (p.extras?.[t] ?? 0);
+    // ältere Daten kennen neuere Items noch nicht (und nannten sie „extras“)
+    for (const t of ITEM_TYPES) s.items[t] = (s.items[t] ?? 0) + ((p.items ?? (p as { extras?: Partial<Record<ItemType, number>> }).extras)?.[t] ?? 0);
     s.shots += p.shots;
     s.kills += p.kills;
     s.heavyKills = (s.heavyKills ?? 0) + (p.heavyKills ?? 0);
@@ -185,7 +185,7 @@ export function summarize(s: AiStats) {
     segmentsPerGame: s.segmentsDestroyed / g,
     timeoutsPerGame: (s.timeouts ?? 0) / g,
     errorsPerGame: s.errors / g,
-    extrasPerGame: Object.values(s.extras).reduce((a, b) => a + b, 0) / g,
+    itemsPerGame: Object.values(s.items).reduce((a, b) => a + b, 0) / g,
   };
 }
 
