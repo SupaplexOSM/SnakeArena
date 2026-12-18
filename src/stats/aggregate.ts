@@ -46,7 +46,14 @@ export interface AiStats {
   timeoutDeaths?: number;
   /** Spiele, die direkt nach einem KI-Fehler endeten (unabhängig von der Todesursache). */
   errorDeaths?: number;
+  /** Summe der mittleren Rechenzeit pro Spiel (ältere Daten; jedes Spiel zählt gleich). */
   msSum: number;
+  /** Berechnete Züge und deren Rechenzeit in ms (für den Mittelwert pro Zug; fehlt in älteren Daten). */
+  moves?: number;
+  msTotal?: number;
+  /** Züge mit bekanntem Zeitbudget und Summe der Anteile „Rechenzeit / Budget“ über diese Züge. */
+  budgetMoves?: number;
+  budgetShareSum?: number;
   /** Spiele je KI-Version (Quelltext-Hash). */
   versions: Record<string, number>;
   versus: Record<string, VersusStats>;
@@ -107,6 +114,10 @@ function emptyAi(id: string, name: string): AiStats {
     timeoutDeaths: 0,
     errorDeaths: 0,
     msSum: 0,
+    moves: 0,
+    msTotal: 0,
+    budgetMoves: 0,
+    budgetShareSum: 0,
     versions: {},
     versus: {},
     daily: {},
@@ -155,6 +166,14 @@ export function addGame(agg: AggregateFile, game: GameRecord): void {
     if (p.fallbackDeath === 'timeout') s.timeoutDeaths = (s.timeoutDeaths ?? 0) + 1;
     if (p.fallbackDeath === 'error') s.errorDeaths = (s.errorDeaths ?? 0) + 1;
     s.msSum += p.avgMs;
+    if (p.moves) {
+      s.moves = (s.moves ?? 0) + p.moves;
+      s.msTotal = (s.msTotal ?? 0) + p.avgMs * p.moves;
+      if (p.avgBudgetMs) {
+        s.budgetMoves = (s.budgetMoves ?? 0) + p.moves;
+        s.budgetShareSum = (s.budgetShareSum ?? 0) + (p.avgMs / p.avgBudgetMs) * p.moves;
+      }
+    }
     if (p.aiHash) s.versions[p.aiHash] = (s.versions[p.aiHash] ?? 0) + 1;
     const d = (s.daily[day] ??= [0, 0]);
     d[0]++;
@@ -186,7 +205,10 @@ export function summarize(s: AiStats) {
     winRate: s.wins / g,
     avgSurvivedTicks: s.survivedTicksSum / g,
     avgSurvivedFraction: s.survivedFractionSum / g,
-    avgMs: s.msSum / g,
+    /** Mittlere Rechenzeit pro Zug in ms (ältere Daten: Mittel der Spiel-Mittelwerte). */
+    avgMs: (s.moves ?? 0) > 0 ? s.msTotal! / s.moves! : s.msSum / g,
+    /** Anteil des Zeitbudgets, den die KI im Mittel nutzt (0–1), oder `null` ohne Daten. */
+    budgetShare: (s.budgetMoves ?? 0) > 0 ? s.budgetShareSum! / s.budgetMoves! : null,
     shotsPerGame: s.shots / g,
     killsPerGame: s.kills / g,
     heavyKillsPerGame: (s.heavyKills ?? 0) / g,

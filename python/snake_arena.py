@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import random
 import re
+import time
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional, Union
 
@@ -335,6 +336,10 @@ class GameInfo:
         self.config: dict = raw["config"]
         self.timing: dict = raw["timing"]  # alle Zeiten in Ticks
         self.rules: dict = raw["rules"]
+        #: Zeitbudget pro Zug in ms (Wanduhrzeit) zu Spielbeginn; ``None`` = nicht festgelegt.
+        #: Kann im Spiel steigen, wenn KIs ausscheiden – maßgeblich ist ``state.time_budget_ms``.
+        budget = raw.get("time_budget_ms")
+        self.time_budget_ms: Optional[float] = float(budget) if budget else None
 
     @property
     def tick_ms(self) -> int:
@@ -475,6 +480,16 @@ class GameState:
         self._segments: Optional[dict] = None
         self._regions: Optional[Regions] = None
         self._nb = _neighbor_table(self.width, self.height, self.wrap)
+        #: Zeitbudget für diesen Zug in ms (Wanduhrzeit ab Zugbeginn); ``None`` = unbegrenzt.
+        self.time_budget_ms: Optional[float] = None
+        #: Spätester Antwortzeitpunkt als Wert von ``time.perf_counter()``; ``None`` = unbegrenzt.
+        self.deadline: Optional[float] = None
+
+    def time_left_ms(self) -> float:
+        """Verbleibende Zeit dieses Zugs in ms (``inf`` ohne Budget, kann negativ werden)."""
+        if self.deadline is None:
+            return float("inf")
+        return (self.deadline - time.perf_counter()) * 1000.0
 
     @property
     def extras(self) -> list:

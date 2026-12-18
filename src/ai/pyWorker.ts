@@ -16,7 +16,7 @@ type Request =
   | { id: number; type: 'init'; indexURL: string }
   | { id: number; type: 'load'; handle: number; source: string; name: string }
   | { id: number; type: 'start'; handle: number; me: number; info: string }
-  | { id: number; type: 'tick'; state: string; handles: number[] }
+  | { id: number; type: 'tick'; state: string; handles: number[]; budgetMs?: number }
   | { id: number; type: 'end'; handle: number; result: string }
   | { id: number; type: 'unload'; handle: number };
 
@@ -54,7 +54,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         result = call('js_start', msg.handle, msg.me, msg.info);
         break;
       case 'tick':
-        result = call('js_tick', msg.state, JSON.stringify(msg.handles));
+        result = call('js_tick', msg.state, JSON.stringify(msg.handles), msg.budgetMs ?? null);
         break;
       case 'end':
         result = call('js_end', msg.handle, msg.result);

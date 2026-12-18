@@ -239,6 +239,8 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
     const progress = h('input', { type: 'range', class: 'progress', min: 0, max: 1, value: 0, step: 1, disabled: true, 'aria-label': 'Position im Replay' });
     const totalEl = h('span', { class: 'progress-time' }, '--:--');
     timeEl.classList.add('progress-time');
+    /** Aktueller Tick und Gesamtzahl der Ticks */
+    const tickEl = h('span', { class: 'progress-ticks', title: 'Aktueller Tick / Ticks gesamt' }, '');
     /** Laufendes Ziehen am Fortschrittsbalken: Soll es danach weiterlaufen? */
     let seeking: { resume: boolean } | null = null;
     progress.addEventListener('pointerdown', () => {
@@ -280,7 +282,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
           ),
         ),
         h('div', { class: 'play-area' }, canvas, infoEl, playersEl, messageEl, resultsEl, toastEl),
-        h('div', { class: 'arena-progress' }, timeEl, progress, totalEl, overviewBtn),
+        h('div', { class: 'arena-progress' }, timeEl, progress, totalEl, tickEl, overviewBtn),
         h(
           'footer',
           { class: 'help' },
@@ -334,9 +336,11 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
         return;
       }
       if (cur.state.status !== 'running') return;
+      // KI-Zeitbudget nach dem tatsächlichen Takt (ab dem nächsten Zug)
+      if (cur.driver) cur.driver.tickMs = cur.state.config.tickMs / settings.speed;
       clock = new TickClock(
         cur.state.config.tickMs / settings.speed,
-        () => !cur.driver || cur.driver.ready || performance.now() - cur.driver.requestedAt >= 1000,
+        () => !cur.driver || cur.driver.canTick,
         () => doTick(cur),
       );
       if (cur.driver) cur.driver.onReady = () => clock?.poke();
@@ -775,6 +779,14 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       return replaySession && current?.kind === 'replay';
     }
 
+    /** „Tick 345 / 1200“ (im Live-Spiel ohne Gesamtzahl). */
+    function updateTickLabel() {
+      const cur = current;
+      if (!cur) return;
+      const tick = seeking ? Number(progress.value) : cur.state.tick;
+      tickEl.textContent = cur.kind === 'replay' ? `Tick ${tick} / ${cur.opened!.ticks}` : `Tick ${tick}`;
+    }
+
     /** Titel, Replay-ID, Spielerzahl, Fortschritt und Speichern-Button passend zum aktuellen Spiel. */
     function updateHud() {
       const replayMode = inReplayMode();
@@ -790,6 +802,10 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       progress.disabled = !seekable;
       progress.max = String(seekable ? cur.opened!.ticks : Math.max(1, cur?.state.tick ?? 1));
       totalEl.textContent = seekable ? formatTime(cur.opened!.ticks * cur.state.config.tickMs) : 'live';
+      // Platz für die längste Angabe reservieren, damit nichts springt
+      const digits = String(seekable ? cur.opened!.ticks : 99999).length;
+      tickEl.style.minWidth = `${8 + 2 * digits}ch`; // „Tick “ + „ / “ + Ziffern
+      updateTickLabel();
       void updateNavButtons();
     }
 
@@ -1113,6 +1129,7 @@ export function arenaScreen(opts: ArenaOptions = {}): Screen {
       if (current) {
         const prefs = getPrefs();
         timeEl.textContent = formatTime(current.state.tick * current.state.config.tickMs);
+        updateTickLabel();
         if (!seeking) {
           if (current.kind === 'live') progress.max = String(Math.max(1, current.state.tick));
           progress.value = String(current.state.tick);

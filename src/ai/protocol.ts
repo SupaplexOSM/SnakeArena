@@ -55,6 +55,8 @@ export interface RawGameInfo {
   config: Record<string, unknown>;
   timing: Record<string, number>;
   rules: Record<string, unknown>;
+  /** Zeitbudget pro Zug in ms zu Spielbeginn (siehe `timeBudget.ts`); fehlt = nicht festgelegt. */
+  time_budget_ms?: number;
 }
 
 export function encodeCells(state: GameState): number[] {
@@ -112,8 +114,9 @@ export function encodeState(state: GameState): RawState {
   };
 }
 
-export function encodeGameInfo(state: GameState): RawGameInfo {
+export function encodeGameInfo(state: GameState, timeBudgetMs?: number): RawGameInfo {
   return {
+    ...(timeBudgetMs ? { time_budget_ms: timeBudgetMs } : {}),
     width: state.grid.width,
     height: state.grid.height,
     seed: state.seed,

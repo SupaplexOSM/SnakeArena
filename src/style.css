@@ -1317,6 +1317,12 @@ input[type='checkbox']:focus-visible,
   min-width: 5ch;
   text-align: center;
 }
+.progress-ticks {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+  text-align: right;
+}
 .info-id {
   pointer-events: auto;
   user-select: all;

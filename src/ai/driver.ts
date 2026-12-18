@@ -4,6 +4,7 @@ import type { BotRunInfo } from '../stats/record';
 import { decodeAction, encodeGameInfo, encodeState, TIMEOUT_ACTION, type RawActionResult } from './protocol';
 import { getPythonPool, workerCountFor, type PythonPool } from './pythonPool';
 import { findAi, TRAINING_BOT_ID } from './registry';
+import { BROWSER_BUDGET, RisingBudget, timeBudgetMs, waitLimitMs } from './timeBudget';
 
 export interface AiIssue {
   snakeId: number;
@@ -14,8 +15,9 @@ export interface AiIssue {
  * Steuert alle KI-Schlangen eines Spiels.
  *
  * Python-KIs rechnen asynchron in Web Workern: Nach jedem Tick wird `request()` aufgerufen,
- * die Antworten liegen meist lange vor dem nächsten Tick vor. `ready` sagt, ob alles da ist;
- * die Spielschleife wartet kurz und nimmt sonst „geradeaus“.
+ * die Antworten liegen meist lange vor dem nächsten Tick vor. `ready` sagt, ob alles da ist.
+ * Jede KI hat ein festes Zeitbudget pro Zug (`budgetMs`, siehe `timeBudget.ts`); die Spielschleife
+ * wartet höchstens bis `waitOver` und nimmt für fehlende Antworten „geradeaus“.
  */
 export class AiDriver {
   private readonly handles = new Map<number, number>(); // Schlangen-ID -> Python-Handle
@@ -27,6 +29,13 @@ export class AiDriver {
   private partial: Record<string, RawActionResult> = {};
   private readonly reported = new Set<number>();
   requestedAt = 0;
+  /** Zeitbudget pro KI für den laufenden Zug in ms (0 = keine Python-KIs). */
+  budgetMs = 0;
+  /** Längstes Warten auf die Antworten ab `requestedAt` in ms. */
+  waitMs = 0;
+  /** Takt, nach dem das Budget berechnet wird (Standard: `config.tickMs`; Arena: mit Abspieltempo). */
+  tickMs: number | null = null;
+  private readonly budget = new RisingBudget(BROWSER_BUDGET);
   /** Wird aufgerufen, sobald die Antworten für den nächsten Tick vorliegen. */
   onReady: (() => void) | null = null;
   /** Neue Probleme (Ladefehler, Laufzeitfehler) zur Anzeige; wird von außen geleert. */
@@ -63,7 +72,9 @@ export class AiDriver {
     onStatus('Lade Python …');
     await pool.ensureWorkers(workerCountFor(pythonSnakes.length));
     onStatus('Starte KIs …');
-    const info = JSON.stringify(encodeGameInfo(state));
+    // KIs werden gleichmäßig auf die Worker verteilt: so viele rechnen je Worker nacheinander
+    const perWorker = Math.ceil(pythonSnakes.length / Math.max(1, pool.size));
+    const info = JSON.stringify(encodeGameInfo(state, timeBudgetMs(state.config.tickMs, perWorker, BROWSER_BUDGET)));
     await Promise.all(
       pythonSnakes.map(async (s) => {
         const def = findAi(s.aiId!)!;
@@ -92,10 +103,13 @@ export class AiDriver {
       return;
     }
     const alive = [...this.handles].filter(([id]) => state.snakes[id]!.alive).map(([, h]) => h);
+    const perWorker = this.pool.maxPerWorker(alive);
+    this.budgetMs = this.budget.next(this.tickMs ?? state.config.tickMs, perWorker);
+    this.waitMs = waitLimitMs(this.budgetMs, perWorker);
     const json = JSON.stringify(encodeState(state));
     const partial: Record<string, RawActionResult> = {};
     this.partial = partial;
-    const p = this.pool.tick(json, alive, (part) => Object.assign(partial, part)).then((r) => {
+    const p = this.pool.tick(json, alive, this.budgetMs, (part) => Object.assign(partial, part)).then((r) => {
       if (this.pending === p) {
         this.results = r;
         this.onReady?.();
@@ -107,6 +121,16 @@ export class AiDriver {
   /** Liegen die Python-Antworten für den nächsten Tick vor? */
   get ready(): boolean {
     return this.results !== null;
+  }
+
+  /** Ist die Wartezeit auf die Antworten abgelaufen? Fehlende Antworten gelten dann als Timeout. */
+  get waitOver(): boolean {
+    return performance.now() - this.requestedAt >= this.waitMs;
+  }
+
+  /** Darf der nächste Tick laufen (alle Antworten da oder Wartezeit vorbei)? */
+  get canTick(): boolean {
+    return this.ready || this.waitOver;
   }
 
   /**
@@ -155,7 +179,13 @@ export class AiDriver {
           handle,
           JSON.stringify({ rank: p?.rank, win_percent: p?.winPercent, survived_ticks: p?.survivedTicks }),
         );
-        info.set(id, { errors: r.errors ?? 0, avgMs: r.avg_ms ?? 0, lastError: r.last_error ?? null });
+        info.set(id, {
+          errors: r.errors ?? 0,
+          avgMs: r.avg_ms ?? 0,
+          lastError: r.last_error ?? null,
+          moves: r.moves,
+          avgBudgetMs: r.avg_budget_ms ?? undefined,
+        });
         await this.pool!.unload(handle);
       }),
     );

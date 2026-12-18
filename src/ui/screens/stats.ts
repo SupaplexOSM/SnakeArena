@@ -415,6 +415,12 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
       ];
     }
 
+    /** Tooltip zur Rechenzeit: Budgetnutzung und Hinweis auf die Plattform. */
+    function computeTitle(m: ReturnType<typeof summarize>): string {
+      const share = m.budgetShare !== null ? `, ${pct(m.budgetShare * 100)} des Zeitbudgets genutzt` : '';
+      return `Ø ${fmt(m.avgMs, 2)} ms pro Zug${share}. Turnier: natives Python, lokal: Browser (Pyodide, deutlich langsamer)`;
+    }
+
     function rankingTable(list: AiStats[]): HTMLElement {
       return h(
         'table',
@@ -422,7 +428,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         h(
           'thead',
           {},
-          h('tr', {}, h('th', {}, '#'), h('th', {}, 'Name'), h('th', {}, 'Spiele'), h('th', {}, 'Platzquote'), h('th', {}, 'Siegquote'), h('th', {}, 'Überlebenszeit')),
+          h('tr', {}, h('th', {}, '#'), h('th', {}, 'Name'), h('th', {}, 'Spiele'), h('th', {}, 'Platzquote'), h('th', {}, 'Siegquote'), h('th', {}, 'Überlebenszeit'), h('th', { title: 'Mittlere Rechenzeit pro Zug' }, 'Ø Rechenzeit')),
         ),
         h(
           'tbody',
@@ -460,6 +466,11 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
                 'td',
                 { title: `Ø ${formatTime(m.avgSurvivedTicks * (TOURNAMENT_CONFIG.tickMs ?? 85))} min (${Math.round(m.avgSurvivedTicks)} Ticks) überlebt` },
                 pct(m.avgSurvivedFraction * 100),
+              ),
+              h(
+                'td',
+                { title: computeTitle(m) },
+                isHumanId(s.id) ? '–' : `${fmt(m.avgMs, 2)} ms`,
               ),
             );
           }),
@@ -662,7 +673,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         : h(
         'p',
         { class: 'stats-note' },
-        `Rechenzeit Ø ${fmt(m.avgMs, 2)} ms/Zug · ${(s.timeouts ?? 0).toLocaleString('de-DE')} Timeouts insgesamt (${fmt(m.timeoutsPerGame, 2)} pro Spiel) · ${s.errors.toLocaleString('de-DE')} Fehler insgesamt (${fmt(m.errorsPerGame, 2)} pro Spiel) · ${versions} Version${versions === 1 ? '' : 'en'}` +
+        `Rechenzeit Ø ${fmt(m.avgMs, 2)} ms/Zug${m.budgetShare !== null ? ` (${pct(m.budgetShare * 100)} des Zeitbudgets)` : ''} · ${(s.timeouts ?? 0).toLocaleString('de-DE')} Timeouts insgesamt (${fmt(m.timeoutsPerGame, 2)} pro Spiel) · ${s.errors.toLocaleString('de-DE')} Fehler insgesamt (${fmt(m.errorsPerGame, 2)} pro Spiel) · ${versions} Version${versions === 1 ? '' : 'en'}` +
           (def?.author ? ` · Autor: ${def.author}` : ''),
           );
 

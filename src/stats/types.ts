@@ -41,7 +41,12 @@ export interface PlayerRecord {
   fallbackDeath?: 'timeout' | 'error';
   /** Letzte Fehlermeldung der KI in diesem Spiel (gekürzt). */
   lastError?: string | null;
+  /** Mittlere Rechenzeit pro Zug in ms. */
   avgMs: number;
+  /** Berechnete Züge; fehlt in älteren Daten. */
+  moves?: number;
+  /** Mittleres Zeitbudget pro Zug in ms; fehlt in älteren Daten. */
+  avgBudgetMs?: number;
   /** Lebte noch, als das Spiel abgebrochen wurde: Ergebnis nicht endgültig, wird nicht gewertet. */
   unfinished?: boolean;
 }

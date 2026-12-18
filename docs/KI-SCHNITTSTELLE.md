@@ -48,11 +48,47 @@ Statt einer Klasse reicht auch eine Funktion `def on_tick(state): ...` auf obers
 
 ### Regeln für faire KIs
 
-- **Zeitbudget:** Ein Zug sollte deutlich unter 20 ms brauchen (im Browser ist Python etwa 4-mal langsamer als lokal). In Turnieren gilt ein hartes Limit; im Browser wartet das Spiel höchstens 1 s. Wer zu spät antwortet, fährt in diesem Tick geradeaus (**Timeout**).
+- **Zeitbudget:** Jede KI hat pro Zug ein festes Budget (siehe [Zeitbudget](#zeitbudget)). Wer nicht spätestens kurz danach antwortet, fährt in diesem Tick geradeaus (**Timeout**).
 - **Fehler:** Eine Exception in `on_tick` bedeutet „geradeaus, nicht schießen“. Die Fehlermeldung samt Zeilennummer erscheint im Spiel.
 - **Statistik:** Timeouts und Fehler werden pro Spiel gezählt und im Vergleich zu den anderen KIs angezeigt. Scheidet eine KI in einem Tick aus, in dem sie wegen Timeout oder Fehler geradeaus fuhr, erscheint das zusätzlich unter „Spielende durch“ als „davon nach Timeout“ bzw. „davon nach Fehler“ – die eigentliche Todesursache (z. B. Wand) bleibt erhalten.
 - **Zufall:** `self.random` benutzen (nicht das Modul `random`). Er wird pro Spiel reproduzierbar initialisiert.
 - Nur die Python-Standardbibliothek ist verfügbar. Es gibt keinen Netzwerk- und keinen Dateizugriff.
+
+## Zeitbudget
+
+Jede KI bekommt pro Zug ein festes Budget in Millisekunden **Wanduhrzeit**, gemessen ab Beginn ihres Zugs (der Aufbau von `state` zählt mit). Die KI muss nicht alles ausnutzen, darf aber nicht darüber hinaus rechnen:
+
+```python
+def on_tick(self, state):
+    best = STRAIGHT
+    for turn in self.candidates(state):
+        if state.time_left_ms() < 3:   # Reserve für die Rückgabe
+            break
+        best = self.better(state, best, turn)
+    return Action(best)
+```
+
+| Attribut / Methode | Bedeutung |
+|---|---|
+| `state.time_budget_ms` | Budget dieses Zugs in ms (`None` = unbegrenzt, z. B. in eigenen Tests) |
+| `state.deadline` | spätester Antwortzeitpunkt als Wert von `time.perf_counter()` |
+| `state.time_left_ms()` | verbleibende Zeit in ms (`inf` ohne Budget, kann negativ werden) |
+| `game.time_budget_ms` | Budget zu Spielbeginn (in `on_start`) |
+
+**Wie groß ist das Budget?** Es hängt vom Spieltempo und davon ab, wie viele Python-KIs sich einen Rechenkern teilen. Menschen zählen nicht mit.
+
+```
+Budget = ⌊(tickMs · 0,75 − 6 ms) / k⌋, begrenzt auf [Minimum, Maximum]
+```
+
+| | k | Minimum | Maximum | Beispiele (85 ms Takt) |
+|---|---|---|---|---|
+| Browser | KIs pro Web Worker (höchstens 6 Worker, je nach Prozessorkernen) | 15 ms | 60 ms | 1–3 KIs: 57 ms · 4–6 KIs: 28 ms (bei 3 Workern) |
+| Turnier | alle KIs (ein Prozess rechnet sie nacheinander) | 10 ms | 50 ms | 2 KIs: 28 ms · 3: 19 ms · 4: 14 ms |
+
+Scheiden KIs aus, steigt das Budget; innerhalb eines Spiels sinkt es nie. Im Browser ist Python etwa 4-mal langsamer als normales Python – dieselbe Zeit reicht dort also für weniger Rechenschritte. Gute KIs richten sich deshalb nach `state.time_left_ms()` statt nach festen Zeiten.
+
+**Durchsetzung:** Überschreitet eine KI ihr Budget um mehr als 10 % (mindestens 2 ms), gilt der Zug als Timeout: geradeaus, nicht schießen. In Turnieren wird die KI dabei abgebrochen; im Browser lässt sie sich nicht unterbrechen, dort wird die zu späte Antwort verworfen. Das Spiel wartet höchstens, bis alle KIs eines Workers ihr Budget aufgebraucht hätten. Wer sehr lange rechnet, verpasst deshalb auch den folgenden Tick.
 
 ## Koordinaten und Richtungen
 
@@ -94,6 +130,7 @@ Statt einer Klasse reicht auch eine Funktion `def on_tick(state): ...` auf obers
 | `territory(origins=None, max_dist=None)` | Voronoi: `{snake_id: Felder, die diese Schlange zuerst erreicht}` |
 | `regions()` | Zusammenhängende Bereiche freier Felder → `Regions` (siehe unten), einmal pro Tick berechnet |
 | `cells` | Rohdaten: Liste der Zellcodes, Index `y * width + x` |
+| `time_budget_ms`, `deadline`, `time_left_ms()` | Zeitbudget dieses Zugs (siehe [Zeitbudget](#zeitbudget)) |
 
 **Zellcodes** (`cell_code(x, y)` bzw. `cells`): `0` = leer, `1` = Arena-Wand, `2 + id` = Segment von Schlange `id`.
 
@@ -142,7 +179,7 @@ alone = all(not (mine & reg.around(*o.head)) for o in state.opponents)
 
 ## `GameInfo` (für `on_start`)
 
-`width`, `height`, `seed`, `my_id`, `players` (Liste mit `id`, `name`, `ai`), `config` (alle Spielparameter, z. B. `tickMs`, `wrap`, `items`, `suddenDeath`), `timing` (in Ticks: `shootCooldown`, `rapidCooldown`, `triple`, `shield`, `heavy`, `rapid` (Budget je Item), `tripleCost`, `heavyCost`, `rapidCost` (Kosten je Einsatz), `itemLifetime`, `suddenDeathStart`, …) und `rules` (`projectileSpeed`, `tripleBurst`).
+`width`, `height`, `seed`, `my_id`, `time_budget_ms` (siehe [Zeitbudget](#zeitbudget)), `players` (Liste mit `id`, `name`, `ai`), `config` (alle Spielparameter, z. B. `tickMs`, `wrap`, `items`, `suddenDeath`), `timing` (in Ticks: `shootCooldown`, `rapidCooldown`, `triple`, `shield`, `heavy`, `rapid` (Budget je Item), `tripleCost`, `heavyCost`, `rapidCost` (Kosten je Einsatz), `itemLifetime`, `suddenDeathStart`, …) und `rules` (`projectileSpeed`, `tripleBurst`).
 
 ## Spielregeln, die für KIs wichtig sind
 
@@ -173,7 +210,7 @@ Weitere Regeln:
 
 ```bash
 npm install
-npm run bench -- 20 meine_ki,claudopus,wanderer   # 20 Headless-Spiele, Ergebnis + Rechenzeit
+npm run bench -- 20 meine_ki,claudopus,wanderer   # 20 Headless-Spiele: Ergebnis, Rechenzeit (Ø/max), Timeouts
 python3 -m unittest discover -s python/tests     # Tests der Python-API
 ```
 

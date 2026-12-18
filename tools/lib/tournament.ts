@@ -25,7 +25,7 @@ export interface TournamentOptions {
   /** Nur diese KIs (Standard: alle in ais/). */
   ais?: string[];
   config?: Partial<GameConfig>;
-  /** Zeitlimit pro KI-Zug in ms. */
+  /** Festes Zeitbudget pro KI-Zug in ms (Standard: nach Formel, siehe `src/ai/timeBudget.ts`). */
   timeLimitMs?: number;
   keepReplays?: number;
   keepRecent?: number;
@@ -90,7 +90,12 @@ export function pickPlayers(rng: Rng, ais: string[], agg: AggregateFile, min: nu
 }
 
 export function toRecord(id: string, time: string, res: HeadlessResult, hashes: Map<string, string>): GameRecord {
-  const bots = new Map(res.bots.map((b) => [b.id, { errors: b.errors, avgMs: b.avgMs, lastError: b.lastError }]));
+  const bots = new Map(
+    res.bots.map((b) => [
+      b.id,
+      { errors: b.errors, avgMs: b.avgMs, lastError: b.lastError, moves: b.moves, avgBudgetMs: b.avgBudgetMs ?? undefined },
+    ]),
+  );
   return buildRecord(id, time, res.state, bots, hashes);
 }
 
@@ -150,7 +155,7 @@ export async function runTournament(opts: TournamentOptions): Promise<RunSummary
             config,
             players.map((aiId, i) => ({ aiId, color: SNAKE_COLORS[(i * 5) % SNAKE_COLORS.length] })),
             seed,
-            { timeLimitMs: opts.timeLimitMs ?? 100, handleBase: w * 1000 },
+            { timeLimitMs: opts.timeLimitMs, handleBase: w * 1000 },
           );
         } catch (err) {
           log(`Spiel abgebrochen (${players.join(', ')}): ${err instanceof Error ? err.message : err}`);

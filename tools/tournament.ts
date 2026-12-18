@@ -5,7 +5,7 @@
  *   npm run tournament -- --games 20            (schneller Probelauf nach public/data)
  *
  * Optionen: --minutes N, --games N, --workers N, --data DIR, --min-players N, --max-players N,
- *           --ais a,b,c, --time-limit MS
+ *           --ais a,b,c, --time-limit MS (festes Zeitbudget pro Zug statt der Formel in src/ai/timeBudget.ts)
  */
 import path from 'node:path';
 import { ensureDir, runTournament } from './lib/tournament';

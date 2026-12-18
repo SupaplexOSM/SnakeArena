@@ -5,6 +5,10 @@ export interface BotRunInfo {
   errors: number;
   avgMs: number;
   lastError?: string | null;
+  /** Berechnete Züge (für den Mittelwert pro Zug). */
+  moves?: number;
+  /** Mittleres Zeitbudget dieser Züge in ms. */
+  avgBudgetMs?: number;
 }
 
 /** Eindeutige Spiel-ID: Zeitstempel + Seed, sortierbar. */
@@ -66,6 +70,8 @@ export function buildRecord(
         ...(s.fallbackDeath ? { fallbackDeath: s.fallbackDeath } : {}),
         lastError: bot?.lastError ? bot.lastError.slice(0, 200) : null,
         avgMs: bot?.avgMs ?? 0,
+        ...(bot?.moves ? { moves: bot.moves } : {}),
+        ...(bot?.moves && bot.avgBudgetMs ? { avgBudgetMs: bot.avgBudgetMs } : {}),
         ...(aborted && s.alive ? { unfinished: true } : {}),
       };
     }),

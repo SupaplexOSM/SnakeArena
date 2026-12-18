@@ -20,9 +20,14 @@ Technik:
 - **Durchbrüche:** Ist Snakoplex abgetrennt, sucht es Wände, hinter denen mehr Platz liegt – auch
   mehrlagige, mit dem nötigen Anlauf (aus Nachladezeit, Triple, Rapid und Heavy berechnet). Ein
   Zielbereich zählt auch mit dem, was dahinter durch eine weitere dünne Wand erreichbar ist.
+- **Vorausschau:** Eine Zeitachse über die nächsten Ticks enthält fliegende Heavy Shots
+  (Zünder- und Explosionszonen), die möglichen Wege von Gegnern mit Schild und die
+  Sudden-Death-Ringe. Züge, die diesen Gefahren nicht entkommen, fallen weg, notfalls mit Nitro.
+- **Notausgang:** Wird das eigene Gebiet klein, achtet Snakoplex darauf, dass es sich durch
+  höchstens drei Spurlagen freischießen kann, und meidet bei nahen Gegnern den Kartenrand.
 - **Endspiel:** Ein Füll-Planer fährt einen möglichst langen Weg durch den eigenen Bereich
   (Felder an dünnen Grenzen zu Gegnern zuerst) und plant den besten Ausstiegspunkt.
-- **Zeitbudget:** Jeder Tick bleibt deutlich unter 10 ms; alle Suchen brechen rechtzeitig ab.
+- **Zeitbudget:** Nutzt das vom Spiel vorgegebene Budget (`state.time_left_ms()`), ohne Vorgabe bleibt jeder Tick unter 10 ms; alle Suchen brechen rechtzeitig ab.
 - Alle Zeiten (Nachladen, Nitro, Sudden Death) und Feldgrößen werden aus den Spieldaten gelesen.
 """
 
@@ -33,6 +38,10 @@ from snake_arena import Action, Bot
 
 # Alle Gewichte an einer Stelle (das Testlabor überschreibt sie für Varianten).
 PARAMS = {
+    "bench_ref": 0.00017,  # Messzeit der Kalibrierung auf dem Referenzrechner (Sekunden, 96x72)
+    "slow_ply2": 2.0,
+    "haz_order": 1,  # Züge nach billiger Gefahrenschätzung sortiert bewerten (Zeitnot-Schutz)
+    "haz_space": 12,  # erreichbarer Raum darunter gilt für die Reihenfolge als gefährlich  # ab diesem Faktor langsamer: keine 2-Zug-Suche
     "budget": 0.0060,  # Sekunden Rechenzeit pro Tick für Bewertungen (Grenze 10 ms)
     "hard": 0.0085,  # absolute Abbruchgrenze innerhalb einer Suche
     "cap": 4000,  # höchstens so viele Felder pro Gebietssuche (große Felder)
@@ -46,6 +55,21 @@ PARAMS = {
     "headon_shield": 20000.0,  # Schild-Gegner überlebt den Zusammenstoß: praktisch tödlich
     "heavy_threat": 600.0,  # Gegner mit Heavy könnte mich im nächsten Tick treffen
     "heavy_lane": 150.0,
+    "heavy_esc": 50000.0,
+    "sh_pen": 300.0,  # Strafe je Feld unter dem Sicherheitsabstand zu einem Gegner mit Schild
+    "sh_r": 3,  # Sicherheitsabstand (+1, wenn der Gegner Nitro hat)  # kein Ausweichweg vor fliegendem Heavy-Projektil (Zeitachse)
+    "heavy_horizon": 8,
+    "tl_more": 1,
+    "edge_pen": 30.0,  # Strafe am Kartenrand (voll direkt am Rand), wenn ein Gegner nahe ist
+    "edge_d": 10,  # ... innerhalb dieser Entfernung
+    "plan_reach": 1,
+    "eg_cut": 0.9,  # Füll-Planer: nächster Schritt muss so viel des Bereichs erreichbar lassen (0 = aus)
+    "eg_cut_slack": 8,  # ... solange der Plan mehr als so viele Felder kürzer als der Bereich ist  # Füll-Planer: Planende muss den Restbereich noch erreichen
+    "exit_pen": 400.0,  # Strafe (voll bei Gebiet 0): kleines Gebiet ohne Notausgang per Schuss
+    "exit_n": 60,  # eigenes Gebiet darunter gilt als klein
+    "exit_k": 3,  # höchstens so viele Spurlagen
+    "exit_rmax": 14,  # höchstens so viel Anlauf  # Gefahrenkarte: auch Gegner mit Schild und Sudden-Death-Ringe
+    "sh_horizon": 6,  # Ticks Vorausschau für Gegner mit Schild  # Ticks Vorausschau für fliegende Heavy-Projektile
     "heavy_now": 3000.0,  # Gegner mit Heavy kann in diesem Tick feuern und mich sicher treffen  # in der Flugbahn eines Heavy-Projektils (weiter weg)
     "nitro_start": 20.0,  # Kosten Nitro einschalten
     "nitro_keep": 4.0,
@@ -53,7 +77,11 @@ PARAMS = {
     "scale_nitro": 1,  # Nitro-Kosten an die Spieleinstellung anpassen
     "scale_shots": 0,  # Schusskosten an die Nachladezeit anpassen  # Kosten eines Schusses
     "sep_win": 60.0,  # abgetrennt und mehr Platz als der Gegner
-    "item_range": 30,  # Items bis zu dieser Entfernung anpeilen
+    "item_range": 30,
+    "eg_item": 1,  # Endspiel: Items im eigenen Bereich einsammeln
+    "eg_item_min": 40,  # nur ab dieser Bereichsgröße
+    "eg_item_range": 30,  # höchstens so weit entfernt
+    "eg_item_keep": 0.9,  # Anteil des Bereichs, der nach jedem Schritt zusammenhängend bleiben muss  # Items bis zu dieser Entfernung anpeilen
     "ex_shield": 40.0,
     "ex_heavy": 40.0,
     "ex_triple": 25.0,
@@ -65,6 +93,12 @@ PARAMS = {
     "doom_shot": 1,  # ein eigener Schuss startet die Nachladezeit neu (Schussreserve)
     "debug": 0,
     "tscale": 1.0,  # nur fürs Testlabor: Zeitbudget skalieren
+    "tb_eval": 0.6,  # Anteil der Restzeit für Bewertungen (wenn das Spiel ein Budget vorgibt)
+    "tb_hard": 0.8,  # Anteil der Restzeit als harte Abbruchgrenze
+    "tb_eg": 0.6,  # Anteil der Restzeit für den Füll-Planer
+    "tb_margin": 0.0015,  # Sicherheitsabstand zur Frist (Sekunden)
+    "tb_max": 0.0,  # Obergrenze der genutzten Zeit (Sekunden, 0 = keine)
+    "ply2_min": 0.003,  # 2-Zug-Suche nur, wenn das Budget umgerechnet auf den Referenzrechner reicht
     "prof": "",  # nur fürs Testlabor: Pfad für cProfile-Ausgabe
     "max_levels": 400,
     "porous": 0,
@@ -166,7 +200,7 @@ class Snakoplex(Bot):
     # ------------------------------------------------------------------ Start
 
     def on_start(self, game):
-        P = PARAMS
+        P = dict(PARAMS)
         self.P = P
         w, h = game.width, game.height
         self.w, self.h = w, h
@@ -231,6 +265,7 @@ class Snakoplex(Bot):
         self.row0 = (1 << w) - 1
         self.xlat = bytes([49 if c == 0 else 48 for c in range(256)])
         self.xlat_trail = bytes([49 if c >= 2 else 48 for c in range(256)])
+        self.xlat_nowall = bytes([48 if c == 1 else 49 for c in range(256)])
 
         def mask(pred):
             return int("".join("1" if pred(i) else "0" for i in range(n - 1, -1, -1)), 2)
@@ -252,9 +287,35 @@ class Snakoplex(Bot):
         self._bok = {}
         self._rmin = {}
         self.last_tick = -1
+        self.calibrate()
         if hasattr(gc, "freeze"):
             gc.collect()
             gc.freeze()
+
+    def calibrate(self):
+        """
+        Rechentempo messen (im Browser läuft Python deutlich langsamer). Auf langsamen Rechnern
+        teure Zusatzsuchen abschalten, damit die Zeit für die Bewertung aller Züge reicht.
+        """
+        P = self.P
+        f = self.full
+        expand = self.expand
+        best = 1e9
+        for _ in range(3):
+            t = time.perf_counter()
+            r = 1 << (self.n // 2 + self.w // 2)
+            for _ in range(60):
+                r = expand(r) & f
+            r.bit_count()
+            best = min(best, time.perf_counter() - t)
+        # auf ein 96x72-Feld umgerechnet, relativ zum Referenzrechner
+        self.slow = best * (6912.0 / max(1, self.n)) / P["bench_ref"]
+        self.ply2_base = P["ply2_top"]
+        if self.slow > P["slow_ply2"]:
+            P["ply2_top"] = 0
+        if P["debug"]:
+            import sys
+            print("CALIB %.2fms slow=%.2f" % (best * 1000, self.slow), file=sys.stderr)
 
     # --------------------------------------------------------------- Hilfen
 
@@ -326,9 +387,26 @@ class Snakoplex(Bot):
     def on_tick(self, state):
         t0 = time.perf_counter()
         self.t0 = t0
-        ts = self.P.get("tscale", 1.0)
-        self.deadline = t0 + self.P["budget"] * ts
-        self.hard = t0 + self.P["hard"] * ts
+        P = self.P
+        ts = P.get("tscale", 1.0)
+        left = None
+        tl = getattr(state, "time_left_ms", None)
+        if tl is not None and getattr(state, "deadline", None) is not None:
+            left = tl() / 1000.0 - P["tb_margin"]
+            if P["tb_max"] > 0:
+                left = min(left, P["tb_max"])
+            left = max(left, 0.0005)
+        if left is None:  # kein Budget vom Spiel: feste Grenzen wie bisher
+            ev, hd, eg = P["budget"], P["hard"], P["eg_budget"]
+            if self.slow > P["slow_ply2"]:
+                P["ply2_top"] = 0
+        else:
+            ev, hd, eg = left * P["tb_eval"], left * P["tb_hard"], left * P["tb_eg"]
+            # 2-Zug-Suche nur, wenn das Budget auf diesem Rechner dafür reicht
+            P["ply2_top"] = self.ply2_base if ev * ts / max(self.slow, 0.05) >= P["ply2_min"] else 0
+        self.deadline = t0 + ev * ts
+        self.hard = t0 + hd * ts
+        self.eg_deadline = t0 + eg * ts
         self.marks = []
         prof = self.P.get("prof")
         if prof:
@@ -439,6 +517,8 @@ class Snakoplex(Bot):
 
         self.mark("pre")
         heavy_cross1, heavy_zone2, heavy_lane = self.heavy_threats(state, cells, opps, heads_enemy)
+        if P["tl_more"]:
+            self.timeline_more(state, cells, opps)
 
         # ---- Kandidaten
         my_shield = me.effects.shield > 0
@@ -490,6 +570,33 @@ class Snakoplex(Bot):
                     cands.append([t, sp, shoot, path, destroyed, center])
         if not cands:
             return self.panic(state)
+        if self.heavy_tl is not None and not my_shield and P["heavy_esc"]:
+            # Fliegenden Heavy-Projektilen unbedingt ausweichen: nur Züge mit Ausweichweg (falls es welche gibt)
+            fm = self.free_mask(cells)
+            self.free_now = fm
+            surv = []
+            for c in cands:
+                fc = fm
+                for j in c[4]:
+                    fc |= 1 << j
+                for j in c[3]:
+                    fc &= ~(1 << j)
+                surv.append(self.heavy_escape(c[3][-1], fc, self.nit_left(me, c)))
+            # nur die Züge mit der längsten sicheren Überlebenszeit
+            top = max(surv)
+            cands = [c for c, v in zip(cands, surv) if v >= top]
+
+        if P["haz_order"]:
+            # Zeitnot-Schutz: die Bewertung läuft in dieser Reihenfolge und bricht bei knapper Zeit ab.
+            # Deshalb zuerst die ungefährlichsten Züge (billige Gefahrenprüfung für alle Züge).
+            if self.free_now is None:
+                self.free_now = self.free_mask(cells)
+            fm = self.free_now
+            for c in cands:
+                c.append(self.hazard(c, fm, head1, head2, heavy_zone2, heavy_lane, my_shield))
+            cands.sort(key=lambda c: (c[6] // 100, c[1], c[2]))
+            for c in cands:
+                c.pop()
 
         self.mark("cands")
         # ---- Endspiel? (kein Gegner erreicht meinen Bereich)
@@ -599,6 +706,15 @@ class Snakoplex(Bot):
                         ready = 99
                     if ready > reach:
                         doom = P["doom"] * (dn - reach)
+            if P["exit_pen"] and res[0][0] < P["exit_n"] and n_opp and not my_shield:
+                # Notausgang: kleines eigenes Gebiet ohne Durchbruchslinie (Anlauf + Nachladezeit) = Falle
+                if not self.has_exit(self.last_mine, f, cells, shoot and not forced, me):
+                    doom += P["exit_pen"] * (P["exit_n"] - res[0][0]) / P["exit_n"]
+            if self.heavy_tl is not None and not my_shield and P["heavy_esc"]:
+                hz = P["heavy_horizon"]
+                sv = self.heavy_escape(pend, f, self.nit_left(me, c))
+                if sv < hz:
+                    doom += P["heavy_esc"] * (hz - sv) / hz
             # (als Teil von ``extra``, damit die 2-Zug-Suche die Strafe behält)
             extra = self.side_score(c, f, res, head1, head2, heavy_zone2, heavy_lane, my_shield, forced, me, item_bits) - doom
             c.append(terr + extra)
@@ -814,6 +930,7 @@ class Snakoplex(Bot):
                     if m & b:
                         exl[e.id] = lv + 1
                         break
+        self.last_mine = ca
         return [na_cnt, cb.bit_count()], [na_cnt - c1, c1], contact, trunc, exl
 
     def vor_k(self, free, srcs, item_bits, maxl=None):
@@ -909,6 +1026,7 @@ class Snakoplex(Bot):
                     if m & b:
                         exl[e.id] = lv + 1
                         break
+        self.last_mine = mine
         return cnt, [cnt[0] - c1, c1], contact, trunc, exl
 
     def vor_n(self, free, srcs, item_bits, porous=None, my_porous=0, my_cap=0, maxl=None):
@@ -1053,6 +1171,7 @@ class Snakoplex(Bot):
         c1 = (claimd & self.colormask).bit_count()
         par = [nd_cnt - c1, c1]
         mine = claim[0]
+        self.last_mine = mine
         exl = {}
         for b, e in item_bits:
             if claimd & b:
@@ -1090,6 +1209,53 @@ class Snakoplex(Bot):
             score -= 1e6
         return score
 
+    def hazard(self, c, fm, head1, head2, heavy_zone2, heavy_lane, my_shield):
+        """Billige Gefahrenschätzung eines Zugs (nur für die Reihenfolge der Bewertung)."""
+        P = self.P
+        t, sp, shoot, path, destroyed, center = c[:6]
+        pend = path[-1]
+        z = 0.0
+        for j in path:
+            z += head1.get(j, 0)
+        if sp == 2:
+            z += head2.get(path[1], 0)
+        if not my_shield:
+            pot1 = self.heavy_pot1
+            if pot1:
+                for j in path:
+                    if j in pot1:
+                        z += pot1[j]
+                        break
+            z += heavy_zone2.get(pend, 0) + heavy_lane.get(pend, 0)
+            for o in self.cur_opps:
+                if o.effects.shield > 1:
+                    dd = self.dist(pend, o.y * self.w + o.x)
+                    rr = P["sh_r"] + (1 if (o.nitro_active or o.nitro >= 1) else 0)
+                    if dd <= rr and o.effects.shield * 2 >= dd:
+                        z += P["sh_pen"] * (rr + 1 - dd)
+        f = fm
+        for j in destroyed:
+            f |= 1 << j
+        for j in path:
+            f &= ~(1 << j)
+        cap = P["haz_space"]
+        n = self.flood_cap(self.expand(1 << pend) & f, f, cap)
+        if n < cap:
+            z += 100.0 * (cap - n)
+            dn = P["doom_n"]
+            if n < dn:
+                # wie die doom-Strafe: winzige Tasche, aus der kein Schuss rechtzeitig herausführt
+                me = self.cur_me
+                if shoot and me.burst_left == 0:
+                    ready = self.rapid_cd if me.effects.rapid > 1 else self.cooldown
+                elif me.burst_left == 0:
+                    ready = me.shoot_cooldown - 1
+                else:
+                    ready = 99
+                if ready > n:
+                    z += P["doom"] * (dn - n)
+        return z
+
     def side_score(self, c, f, res, head1, head2, heavy_zone2, heavy_lane, my_shield, forced, me, item_bits):
         """Gefahren, Wandkontakt, Items, Nitro- und Schusskosten eines Zugs."""
         P = self.P
@@ -1112,6 +1278,23 @@ class Snakoplex(Bot):
                 score -= heavy_zone2[pend]
             if pend in heavy_lane:
                 score -= heavy_lane[pend]
+        if P["sh_pen"] and not my_shield:
+            # Gegnern mit Schild (fahren durch Spuren, überleben den Frontalzusammenstoß) Abstand halten
+            for o in self.cur_opps:
+                if o.effects.shield <= 1:
+                    continue
+                dd = self.dist(pend, o.y * self.w + o.x)
+                rr = P["sh_r"] + (1 if (o.nitro_active or o.nitro >= 1) else 0)
+                if dd <= rr and o.effects.shield * 2 >= dd:
+                    score -= P["sh_pen"] * (rr + 1 - dd)
+        if P["edge_pen"] and not self.wrap and self.cur_opps and res[2]:
+            # Kartenrand bei Gegner in der Nähe: nur eine Ausweichrichtung, leicht einzuklemmen
+            rg = self.ring[pend]
+            if rg <= 1:
+                dmin = min(self.dist(pend, o.y * self.w + o.x) for o in self.cur_opps)
+                ed = P["edge_d"]
+                if dmin <= ed:
+                    score -= P["edge_pen"] * (ed + 1 - dmin) / ed * (1.0 if rg == 0 else 0.5)
         hug = 0
         for j in self.nbrs[pend]:
             if not (f >> j) & 1:
@@ -1199,6 +1382,14 @@ class Snakoplex(Bot):
         self.heavy_pot1 = pot1
         P = self.P
         sure = 1e6
+        # Zeitachse fliegender Heavy-Projektile (Ausweichprüfung über mehrere Ticks):
+        # pre[s]  = Kopffelder (nach s-1 eigenen Zügen), die in Tick s tödlich sind (Annäherungszünder,
+        #           Explosion an einer Spur), cross[s] = Felder, die das Projektil in Tick s durchfliegt
+        #           (Kopf nach s Zügen dort = Treffer).
+        hz = P["heavy_horizon"]
+        pre = [0] * (hz + 2)
+        crs = [0] * (hz + 2)
+        self.heavy_tl = None
         for p in state.projectiles:
             if not p.heavy or p.owner == my_id:
                 continue
@@ -1217,6 +1408,21 @@ class Snakoplex(Bot):
                     if cells[j] >= 2:
                         alive = False
                         break
+                if step <= hz:
+                    zb = 0
+                    for j in passed:
+                        zb |= 1 << j
+                        for k in nb8[j]:
+                            zb |= 1 << k
+                    if not alive and cells[cur] >= 2:
+                        zb |= 1 << cur
+                        for k in nb8[cur]:
+                            zb |= 1 << k
+                    pre[step] |= zb
+                    if alive:
+                        for j in passed:
+                            crs[step] |= 1 << j
+                    self.heavy_tl = (pre, crs)
                 if step == 1:
                     cross1.update(passed)
                 elif step == 2:
@@ -1299,6 +1505,160 @@ class Snakoplex(Bot):
                                 break
                             cur = j
         return cross1, zone2, lane
+
+    def timeline_more(self, state, cells, opps):
+        """Gefahrenkarte ergänzen: mögliche Positionen von Gegnern mit Schild, Sudden-Death-Ringe."""
+        P = self.P
+        hz = P["heavy_horizon"]
+        me = state.me
+        tl = self.heavy_tl
+        sh_opps = [o for o in opps if o.effects.shield > 1] if me.effects.shield <= 0 else []
+        sd_on = self.sd_relevant and self.sd.next_ring_tick - state.tick <= hz + 1
+        if not sh_opps and not sd_on:
+            return
+        if tl is None:
+            tl = ([0] * (hz + 2), [0] * (hz + 2))
+            self.heavy_tl = tl
+        pre, crs = tl
+        full = self.full
+        if sd_on:
+            for t in range(1, hz + 1):
+                k = self.closed_by(state.tick + t)
+                if k > 0:
+                    crs[t] |= full & ~self.ringge[min(k, len(self.ringge) - 1)]
+        if sh_opps:
+            nowall = int(bytes(cells).translate(self.xlat_nowall)[::-1], 2)
+            nb = self.nb
+            w = self.w
+            expand = self.expand
+            hzs = min(hz, P["sh_horizon"])
+            for o in sh_opps:
+                oi = o.y * w + o.x
+                left = o.effects.shield
+                nit = int(o.nitro) + 1 if (o.nitro_active or o.nitro >= 1) else 0
+                # erster Schritt: geradeaus/links/rechts (keine Wende)
+                r = 0
+                for tt in (-1, 0, 1):
+                    j = nb[(o.dir + tt) % 4][oi]
+                    if j >= 0 and (nowall >> j) & 1:
+                        r |= 1 << j
+                r2 = 0
+                if nit >= 1:
+                    for tt in (-1, 0, 1):
+                        d = (o.dir + tt) % 4
+                        j = nb[d][oi]
+                        if j >= 0 and (nowall >> j) & 1:
+                            k = nb[d][j]
+                            if k >= 0 and (nowall >> k) & 1:
+                                r2 |= 1 << k
+                for t in range(1, hzs + 1):
+                    if t > left:
+                        break
+                    if t > 1:
+                        r = expand(r) & nowall
+                        if nit >= t:
+                            r |= expand(r) & nowall
+                    elif nit >= 1:
+                        r |= r2
+                    crs[t] |= r
+
+    def shift(self, f, d):
+        """Bitboard um ein Feld in Richtung ``d`` verschieben (0 hoch, 1 rechts, 2 runter, 3 links)."""
+        w = self.w
+        if self.wrap:
+            sh = self.n - w
+            if d == 0:
+                return (f >> w) | ((f & self.row0) << sh)
+            if d == 1:
+                return ((f & self.notlast) << 1) | ((f & self.collast) >> (w - 1))
+            if d == 2:
+                return ((f << w) & self.full) | (f >> sh)
+            return ((f & self.notfirst) >> 1) | ((f & self.colfirst) << (w - 1))
+        if d == 0:
+            return f >> w
+        if d == 1:
+            return (f & self.notlast) << 1
+        if d == 2:
+            return (f << w) & self.full
+        return (f & self.notfirst) >> 1
+
+    def has_exit(self, M, f, cells, shot_now, me):
+        """
+        Gibt es aus meinem Gebiet ``M`` eine gerade Durchbruchslinie: Anlauf in M, dann k Spurlagen
+        (k <= exit_k), dahinter freies Feld außerhalb von M – mit genug Anlauf für Schüsse und Nachladezeit?
+        """
+        P = self.P
+        if not M:
+            return False
+        if me.burst_left > 0:
+            ready = 3
+        elif shot_now:
+            ready = self.rapid_cd if me.effects.rapid > 1 else self.cooldown
+        else:
+            ready = max(1, me.shoot_cooldown - 1)
+        if M.bit_count() >= 2 * self.cooldown:
+            ready = 1  # genug Platz, um bis zum Anlauf nachzuladen
+        fx = me.effects
+        triple, rapid, heavy = fx.triple > 2, fx.rapid > 2, fx.heavy > 2
+        T = int(bytes(cells).translate(self.xlat_trail)[::-1], 2) & ~f
+        O = f & ~M
+        if not O:
+            return False
+        shift = self.shift
+        rmax = P["exit_rmax"]
+        for d in range(4):
+            back = (d + 2) % 4
+            Z = O
+            G = None
+            for k in range(1, P["exit_k"] + 1):
+                Z = T & shift(Z, back)
+                if not Z:
+                    break
+                S = M & shift(Z, back)
+                if not S:
+                    continue
+                rmin = self.rmin_for(k, ready, triple, rapid, heavy, rmax)
+                if rmin < 0:
+                    continue
+                if G is None:
+                    G = [M]
+                while len(G) <= rmin:
+                    G.append(M & shift(G[-1], d))
+                if S & G[rmin]:
+                    return True
+        return False
+
+    def nit_left(self, me, c):
+        """Ticks Nitro, die nach Zug ``c`` noch für Ausweichwege bleiben."""
+        if not (me.nitro_active or me.nitro >= 1):
+            return 0
+        return int(me.nitro) - (1 if c[1] == 2 else 0) + 1
+
+    def heavy_escape(self, pend, f, nit=0):
+        """
+        Gefahrenkarte über die Zeit: Wie viele Ticks kann ich nach diesem Zug (Kopf auf ``pend``)
+        sicher weiterfahren? (Bitboard-Suche; mit ``nit`` Ticks Nitro auch 2 Felder pro Tick.)
+        Kopf nach t Ticks ist tödlich auf pre[t+1] (Zünder/Explosion im nächsten Tick) oder crs[t]
+        (von einem Heavy durchflogen, mögliche Position eines Schild-Gegners, Sudden-Death-Ring).
+        Rückgabe: erreichte Ticks (hz = ganz sicher).
+        """
+        pre, crs = self.heavy_tl
+        hz = len(pre) - 2
+        r = (1 << pend) & ~crs[1]
+        if not r or r & pre[2]:
+            return 0
+        expand = self.expand
+        t = 1
+        while t < hz:
+            t += 1
+            bad = crs[t]
+            r1 = expand(r) & f & ~bad
+            if nit >= t:
+                r1 |= expand(r1) & f & ~bad
+            r = r1 & ~pre[t + 1]
+            if not r:
+                return t - 1
+        return hz
 
     def heavy_attack(self, state, cells, d, heads_enemy, shielded_heads, opps):
         """
@@ -1775,7 +2135,7 @@ class Snakoplex(Bot):
     def endgame(self, state, cells, cands, reg):
         """Allein im Bereich: möglichst langen Weg fahren (Füll-Planer)."""
         h = self.head
-        deadline = self.t0 + self.P["eg_budget"] * self.P.get("tscale", 1.0)
+        deadline = self.eg_deadline
         plan = self.plan
         if plan is not None:
             if len(plan) > 1 and plan[0] != h and plan[1] == h:
@@ -1788,6 +2148,10 @@ class Snakoplex(Bot):
                     if cells[j] != 0:
                         plan = None
                         break
+        mv = self.eg_item(state, cells, cands, reg) if self.P["eg_item"] else None
+        if mv is not None:
+            self.plan = None
+            return mv
         self.threat = self.border_threat(state, reg)
         if self.P["debug"] >= 2:
             import sys
@@ -1809,12 +2173,92 @@ class Snakoplex(Bot):
             return None
         nxt = plan[1]
         me = state.me
+        cutp = self.P["eg_cut"]
+        if cutp:
+            # Zeitbedingt kurzer Plan: nicht vom größten Teil des Bereichs abschneiden (z. B. einen
+            # schmalen Streifen im Zickzack füllen, statt hinunter und auf der anderen Seite zurück)
+            fr = (self.free_now if self.free_now is not None else self.free_mask(cells)) & ~(1 << h)
+            tot = self.flood(self.expand(1 << h) & fr, fr).bit_count()
+            if len(plan) - 1 < tot - self.P["eg_cut_slack"]:
+                need = int(cutp * (tot - 1))
+                def reach(j):
+                    f2 = fr & ~(1 << j)
+                    return self.flood_cap(self.expand(1 << j) & f2, f2, need)
+                if reach(nxt) < need:
+                    alt = None
+                    for c in cands:
+                        if c[1] != 1 or c[2] or c[3][0] == nxt:
+                            continue
+                        if reach(c[3][0]) >= need:
+                            alt = c
+                            break
+                    if alt is not None:
+                        self.plan = None
+                        return Action(alt[0], nitro=False if me.nitro_active else None)
         for t in (0, -1, 1):
             d = (me.dir + t) % 4
             if self.nb[d][h] == nxt:
                 nitro = False if me.nitro_active else None
                 return Action(t, nitro=nitro)
         return None
+
+    def eg_item(self, state, cells, cands, reg):
+        """Allein im Bereich: nahes Item im eigenen Bereich einsammeln, wenn das kaum Platz kostet."""
+        P = self.P
+        if not state.items:
+            return None
+        h = self.head
+        lab = reg.label
+        mine = {lab[j] for j in self.nbrs[h] if lab[j] >= 0}
+        mym = 0
+        for r_ in mine:
+            mym |= reg.mask(r_)
+        tot = mym.bit_count()
+        if tot < P["eg_item_min"]:
+            return None
+        w = self.w
+        goals = {}
+        for e in state.items:
+            i = e.y * w + e.x
+            if (mym >> i) & 1:
+                goals[i] = e
+        if not goals:
+            return None
+        # Breitensuche vom Item aus (Entfernungen zu allen Feldern meines Bereichs)
+        dist = {}
+        q = []
+        for i in goals:
+            dist[i] = 0
+            q.append(i)
+        rng = P["eg_item_range"]
+        nbrs = self.nbrs
+        for i in q:
+            di = dist[i] + 1
+            if di > rng:
+                continue
+            for j in nbrs[i]:
+                if j not in dist and (mym >> j) & 1:
+                    dist[j] = di
+                    q.append(j)
+        best = None
+        bd = 10 ** 9
+        for c in cands:
+            if c[1] != 1 or c[2]:
+                continue
+            j = c[3][0]
+            dj = dist.get(j)
+            if dj is None or dj >= bd:
+                continue
+            # der Weg darf meinen Bereich kaum zerschneiden
+            fc = mym & ~(1 << j)
+            if self.flood_cap(self.expand(1 << j) & fc, fc, tot) < P["eg_item_keep"] * (tot - 1) - 2:
+                continue
+            bd = dj
+            best = c
+        if best is None:
+            return None
+        nitro = False if state.me.nitro_active else None
+        return Action(best[0], nitro=nitro)
 
     def exit_scan(self, state, cells, plan, reg):
         """
@@ -1927,6 +2371,9 @@ class Snakoplex(Bot):
             import sys
             print("  build_plan h=%d nbrs %s" % (h, [(f, cells[f]) for f in self.nbrs[h]]), file=sys.stderr)
         best = [h]
+        best_val = 1
+        P = self.P
+        free0 = (self.free_now if self.free_now is not None else self.free_mask(cells)) & ~(1 << h)
         used0 = bytearray(self.n)
         # Erste Schritte nach Größe ihres Raums ordnen: läuft die Zeit ab, ist der beste schon geprüft
         firsts = [f for f in self.nbrs[h] if cells[f] == 0]
@@ -1943,7 +2390,17 @@ class Snakoplex(Bot):
             if self.P["debug"] >= 2:
                 import sys
                 print("  plan f=%d len %d t=%.2fms" % (f, len(path), (time.perf_counter() - self.t0) * 1000), file=sys.stderr)
-            if len(path) > len(best):
+            if P["plan_reach"]:
+                # Ein (zeitbedingt) kurzer Plan darf den Rest des Bereichs nicht abschneiden:
+                # Wert = Planlänge + vom Planende noch erreichbarer Restbereich
+                rest = free0
+                for j in path:
+                    rest &= ~(1 << j)
+                val = len(path) + self.flood(self.expand(1 << path[-1]) & rest, rest).bit_count()
+            else:
+                val = len(path)
+            if val > best_val:
+                best_val = val
                 best = path
                 self.plan_used = used
             if time.perf_counter() > deadline:

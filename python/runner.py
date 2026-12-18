@@ -1,6 +1,11 @@
 """
 Lädt KI-Skripte und ruft sie pro Tick auf.
 
+**Zeitbudget:** Jede KI bekommt pro Tick ``time_budget_ms`` Wanduhrzeit ab Beginn ihres Zugs
+(siehe ``src/ai/timeBudget.ts``). Wer Budget plus Toleranz überschreitet, fährt geradeaus
+(Timeout). Unter CPython bricht ein Alarm-Signal die KI ab; in Pyodide geht das nicht, dort wird
+die zu späte Antwort nach dem Zug verworfen.
+
 Zwei Betriebsarten mit identischem Verhalten:
 
 * **Pyodide (Browser):** ``load``/``start``/``tick``/``end`` werden direkt aus JavaScript
@@ -10,7 +15,7 @@ Zwei Betriebsarten mit identischem Verhalten:
 
       {"cmd": "load", "handle": 0, "source": "...", "name": "claudopus"}
       {"cmd": "start", "handle": 0, "me": 2, "info": {...}}
-      {"cmd": "tick", "state": {...}, "handles": [0, 1], "time_limit_ms": 50}
+      {"cmd": "tick", "state": {...}, "handles": [0, 1], "time_budget_ms": 28}
       {"cmd": "end", "handle": 0, "result": {...}}
       {"cmd": "unload", "handle": 0}
 """
@@ -47,7 +52,10 @@ class _FunctionBot(sa.Bot):
 
 
 class _Slot:
-    __slots__ = ("bot", "me", "info", "errors", "last_error", "total_ms", "ticks", "slow_ticks", "timeouts")
+    __slots__ = (
+        "bot", "me", "info", "errors", "last_error", "total_ms", "max_ms", "ticks", "slow_ticks", "timeouts",
+        "budget_ms_total", "budget_ticks",
+    )
 
     def __init__(self, bot):
         self.bot = bot
@@ -56,7 +64,11 @@ class _Slot:
         self.errors = 0
         self.last_error = None
         self.total_ms = 0.0
+        self.max_ms = 0.0
         self.ticks = 0
+        # Summe der Budgets der Züge mit Budget (für „Budget genutzt“ in der Statistik)
+        self.budget_ms_total = 0.0
+        self.budget_ticks = 0
         self.slow_ticks = 0
         # Zeitüberschreitungen (Ersatz: geradeaus) – getrennt von echten Fehlern gezählt
         self.timeouts = 0
@@ -143,21 +155,48 @@ def _set_alarm(ms):
         return lambda: None
 
 
-def tick(raw_state: dict, handles: list, time_limit_ms=None, slow_ms: float = 50.0) -> dict:
-    """Ruft ``on_tick`` für alle ``handles`` auf. Fehler und Zeitüberschreitung => geradeaus."""
+def tolerance_ms(budget_ms: float) -> float:
+    """Toleranz auf das Budget für Messrauschen: 10 %, mindestens 2 ms (wie ``timeBudget.ts``)."""
+    return max(2.0, budget_ms * 0.1)
+
+
+def tick(
+    raw_state: dict,
+    handles: list,
+    time_budget_ms=None,
+    slow_ms: float = 50.0,
+    use_alarm: bool = True,
+    time_limit_ms=None,
+) -> dict:
+    """
+    Ruft ``on_tick`` für alle ``handles`` auf. Fehler und Zeitüberschreitung => geradeaus.
+
+    ``time_budget_ms``: Budget pro KI (``None`` = unbegrenzt). ``time_limit_ms`` ist der frühere
+    Name und gilt als Budget. ``use_alarm=False`` (Pyodide): nicht abbrechen, sondern zu späte
+    Antworten verwerfen.
+    """
+    if time_budget_ms is None:
+        time_budget_ms = time_limit_ms
+    budget = float(time_budget_ms) if time_budget_ms else None
+    hard_ms = budget + tolerance_ms(budget) if budget else None
     results = {}
     for handle in handles:
         slot = _slots.get(handle)
         if slot is None:
             continue
-        state = sa.GameState(raw_state, slot.me, slot.info)
-        if not state.me.alive:
-            continue
         t0 = time.perf_counter()
-        clear = _set_alarm(time_limit_ms)
+        clear = _set_alarm(hard_ms) if use_alarm else (lambda: None)
         error = None
         timed_out = False
         try:
+            state = sa.GameState(raw_state, slot.me, slot.info)
+            if not state.me.alive:
+                continue  # ``finally`` räumt den Alarm auf
+            if budget:
+                state.time_budget_ms = budget
+                state.deadline = t0 + budget / 1000.0
+                if slot.info is not None:
+                    slot.info.time_budget_ms = budget
             action = sa.normalize_action(slot.bot.on_tick(state))
         except _TimeLimit:
             action = sa.Action()
@@ -168,8 +207,17 @@ def tick(raw_state: dict, handles: list, time_limit_ms=None, slow_ms: float = 50
         finally:
             clear()
         ms = (time.perf_counter() - t0) * 1000.0
+        # Auch ohne Alarm (Pyodide) oder wenn die KI den Abbruch selbst abfängt: zu spät ist zu spät
+        if hard_ms is not None and ms > hard_ms and not timed_out:
+            action = sa.Action()
+            timed_out = True
+            error = None
         slot.ticks += 1
         slot.total_ms += ms
+        slot.max_ms = max(slot.max_ms, ms)
+        if budget:
+            slot.budget_ms_total += budget
+            slot.budget_ticks += 1
         if ms > slow_ms:
             slot.slow_ticks += 1
         if error:
@@ -199,6 +247,9 @@ def end(handle: int, result: dict) -> dict:
         "errors": slot.errors,
         "last_error": slot.last_error,
         "avg_ms": round(slot.total_ms / slot.ticks, 3) if slot.ticks else 0,
+        "max_ms": round(slot.max_ms, 2),
+        "moves": slot.ticks,
+        "avg_budget_ms": round(slot.budget_ms_total / slot.budget_ticks, 2) if slot.budget_ticks else None,
         "slow_ticks": slot.slow_ticks,
         "timeouts": slot.timeouts,
     }
@@ -220,8 +271,10 @@ def js_start(handle, me, info_json):
     return json.dumps(start(int(handle), int(me), json.loads(info_json)))
 
 
-def js_tick(state_json, handles_json):
-    return json.dumps(tick(json.loads(state_json), json.loads(handles_json)))
+def js_tick(state_json, handles_json, time_budget_ms=None):
+    # Pyodide kennt kein Alarm-Signal: zu späte Antworten werden verworfen statt abgebrochen.
+    budget = float(time_budget_ms) if time_budget_ms else None
+    return json.dumps(tick(json.loads(state_json), json.loads(handles_json), budget, use_alarm=False))
 
 
 def js_end(handle, result_json):
@@ -251,7 +304,8 @@ def _serve() -> None:
             elif cmd == "start":
                 reply = start(msg["handle"], msg["me"], msg["info"])
             elif cmd == "tick":
-                reply = {"actions": tick(msg["state"], msg["handles"], msg.get("time_limit_ms"))}
+                budget = msg.get("time_budget_ms", msg.get("time_limit_ms"))
+                reply = {"actions": tick(msg["state"], msg["handles"], budget)}
             elif cmd == "end":
                 reply = end(msg["handle"], msg.get("result", {}))
             elif cmd == "unload":

@@ -36,6 +36,21 @@ function game(players: PlayerRecord[], ticks = 100, time = '2026-12-09T10:00:00.
 }
 
 describe('Statistik-Aggregat', () => {
+  it('mittelt die Rechenzeit pro Zug und die Nutzung des Zeitbudgets', () => {
+    const agg = emptyAggregate();
+    // ältere Daten ohne Züge: Mittel der Spiel-Mittelwerte
+    addGame(agg, game([player('a', 1, 100, 100, { avgMs: 4 })]));
+    expect(summarize(agg.ais.a!).avgMs).toBe(4);
+    expect(summarize(agg.ais.a!).budgetShare).toBeNull();
+    // neue Daten: nach Zügen gewichtet (100 Züge à 2 ms, 300 Züge à 6 ms => 5 ms)
+    addGame(agg, game([player('a', 1, 100, 100, { avgMs: 2, moves: 100, avgBudgetMs: 20 })]));
+    addGame(agg, game([player('a', 1, 100, 100, { avgMs: 6, moves: 300, avgBudgetMs: 12 })]));
+    const m = summarize(agg.ais.a!);
+    expect(m.avgMs).toBe(5);
+    // (0,1 · 100 + 0,5 · 300) / 400
+    expect(m.budgetShare).toBeCloseTo(0.4);
+  });
+
   it('summiert Spiele pro KI', () => {
     const agg = emptyAggregate();
     addGame(agg, game([player('a', 1, 100, 100, { kills: 2, heavyKills: 1 }), player('b', 2, 50, 80), player('c', 3, 0, 20)]));

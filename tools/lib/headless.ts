@@ -10,6 +10,7 @@ import {
   type GameState,
   type Placement,
 } from '../../src/engine';
+import { NATIVE_BUDGET, RisingBudget, timeBudgetMs } from '../../src/ai/timeBudget';
 import { AIS_DIR, PythonProcess } from './pythonHost';
 
 export interface HeadlessPlayer {
@@ -26,6 +27,12 @@ export interface BotReport {
   errors: number;
   lastError: string | null;
   avgMs: number;
+  /** Längster Zug in ms. */
+  maxMs: number;
+  /** Berechnete Züge und mittleres Zeitbudget pro Zug. */
+  moves: number;
+  avgBudgetMs: number | null;
+  timeouts: number;
   slowTicks: number;
 }
 
@@ -44,6 +51,10 @@ export function loadAiSource(aiId: string): string {
 /**
  * Spielt ein komplettes Spiel ohne Darstellung mit Python-KIs (CPython).
  * Läuft so schnell, wie die KIs rechnen.
+ *
+ * Zeitbudget pro Zug: nach `NATIVE_BUDGET` (alle KIs rechnen nacheinander in einem Prozess, also
+ * wie in Echtzeit auf einem Kern); steigt, wenn KIs ausscheiden. `timeLimitMs` legt stattdessen
+ * ein festes Budget fest.
  */
 export async function playHeadless(
   py: PythonProcess,
@@ -63,7 +74,9 @@ export async function playHeadless(
     seed,
   );
   const base = opts.handleBase ?? 0;
-  const info = encodeGameInfo(state);
+  const fixed = opts.timeLimitMs;
+  const info = encodeGameInfo(state, fixed ?? timeBudgetMs(state.config.tickMs, players.length, NATIVE_BUDGET));
+  const budget = new RisingBudget(NATIVE_BUDGET);
   const handles = players.map((_, i) => base + i);
 
   for (let i = 0; i < players.length; i++) {
@@ -85,7 +98,7 @@ export async function playHeadless(
       cmd: 'tick',
       state: encodeState(state),
       handles: alive,
-      time_limit_ms: opts.timeLimitMs ?? 200,
+      time_budget_ms: fixed ?? budget.next(state.config.tickMs, alive.length),
     });
     const tickActions = state.snakes.map((_, i) => decodeAction(reply.actions[String(handles[i])]));
     actions.push(tickActions);
@@ -96,7 +109,16 @@ export async function playHeadless(
   const bots: BotReport[] = [];
   for (let i = 0; i < players.length; i++) {
     const p = placements.find((pl) => pl.id === i)!;
-    const r = await py.request<{ errors: number; last_error: string | null; avg_ms: number; slow_ticks: number }>({
+    const r = await py.request<{
+      errors: number;
+      last_error: string | null;
+      avg_ms: number;
+      max_ms: number;
+      moves: number;
+      avg_budget_ms: number | null;
+      timeouts: number;
+      slow_ticks: number;
+    }>({
       cmd: 'end',
       handle: handles[i],
       result: { rank: p.rank, win_percent: p.winPercent, survived_ticks: p.survivedTicks },
@@ -109,6 +131,10 @@ export async function playHeadless(
       errors: r.errors,
       lastError: r.last_error,
       avgMs: r.avg_ms,
+      maxMs: r.max_ms,
+      moves: r.moves,
+      avgBudgetMs: r.avg_budget_ms,
+      timeouts: r.timeouts,
       slowTicks: r.slow_ticks,
     });
   }

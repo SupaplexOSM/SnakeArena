@@ -10,6 +10,10 @@ import runner  # noqa: E402
 import snake_arena as sa  # noqa: E402
 
 
+#: Minimale Spielinfo für ``runner.start``/``GameInfo``.
+INFO = {"width": 5, "height": 1, "seed": 1, "players": [], "config": {"tickMs": 85}, "timing": {}, "rules": {}}
+
+
 def make_state(rows, snakes, me=0, items=(), projectiles=(), wrap=False):
     """Baut einen Zustand aus ASCII: ``.`` leer, ``#`` Arena-Wand, Ziffer = Segment der Schlange."""
     height = len(rows)
@@ -180,7 +184,7 @@ class RunnerTests(unittest.TestCase):
         source = "import time\nfrom snake_arena import Bot\nclass Slow(Bot):\n    def on_tick(self, s):\n        time.sleep(1)\n"
         runner.load_bot(10, source, "slow")
         st = make_state(["....."], [(0, 0, sa.RIGHT, None)])
-        out = runner.tick(st.raw, [10], time_limit_ms=30)
+        out = runner.tick(st.raw, [10], time_budget_ms=30)
         # Zeitüberschreitung: Ersatz geradeaus, als Timeout markiert – kein Fehler
         self.assertTrue(out["10"]["timeout"])
         self.assertEqual(out["10"]["turn"], 0)
@@ -190,6 +194,73 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["timeouts"], 1)
         self.assertEqual(report["errors"], 0)
         runner.unload(10)
+
+    def test_time_limit_alter_name(self):
+        source = "import time\nfrom snake_arena import Bot\nclass Slow(Bot):\n    def on_tick(self, s):\n        time.sleep(1)\n"
+        runner.load_bot(11, source, "slow")
+        st = make_state(["....."], [(0, 0, sa.RIGHT, None)])
+        self.assertTrue(runner.tick(st.raw, [11], time_limit_ms=30)["11"]["timeout"])
+        runner.unload(11)
+
+    def test_budget_sichtbar(self):
+        source = (
+            "from snake_arena import Bot\n"
+            "class B(Bot):\n"
+            "    def on_start(self, game):\n"
+            "        self.start_budget = game.time_budget_ms\n"
+            "    def on_tick(self, s):\n"
+            "        self.seen = (s.time_budget_ms, s.time_left_ms(), self.start_budget)\n"
+            "        return 'right'\n"
+        )
+        runner.load_bot(12, source, "budget")
+        st = make_state(["....."], [(0, 0, sa.RIGHT, None)])
+        info = dict(INFO, time_budget_ms=25)
+        runner.start(12, 0, info)
+        out = runner.tick(st.raw, [12], time_budget_ms=40)
+        self.assertEqual(out["12"]["turn"], 1)
+        budget, left, start_budget = runner._slots[12].bot.seen
+        self.assertEqual(budget, 40)
+        self.assertTrue(0 < left <= 40)
+        self.assertEqual(start_budget, 25)
+        report = runner.end(12, {})
+        self.assertEqual(report["moves"], 1)
+        self.assertEqual(report["avg_budget_ms"], 40)
+        self.assertGreaterEqual(report["max_ms"], 0)
+        runner.unload(12)
+
+    def test_ohne_budget_unbegrenzt(self):
+        st = make_state(["....."], [(0, 0, sa.RIGHT, None)])
+        self.assertIsNone(st.time_budget_ms)
+        self.assertEqual(st.time_left_ms(), float("inf"))
+        self.assertIsNone(sa.GameInfo(INFO, 0).time_budget_ms)
+
+    def test_ohne_alarm_wird_spaete_antwort_verworfen(self):
+        # Wie in Pyodide: kein Abbruch möglich, die zu späte Antwort zählt trotzdem als Timeout
+        source = "import time\nfrom snake_arena import Bot\nclass Late(Bot):\n    def on_tick(self, s):\n        time.sleep(0.05)\n        return 'left+shoot'\n"
+        runner.load_bot(13, source, "late")
+        st = make_state(["....."], [(0, 0, sa.RIGHT, None)])
+        out = runner.tick(st.raw, [13], time_budget_ms=20, use_alarm=False)
+        self.assertTrue(out["13"]["timeout"])
+        self.assertEqual(out["13"]["turn"], 0)
+        self.assertFalse(out["13"]["shoot"])
+        self.assertGreaterEqual(out["13"]["ms"], 45)
+        # Mit genug Budget gilt dieselbe Antwort
+        out = runner.tick(st.raw, [13], time_budget_ms=200, use_alarm=False)
+        self.assertNotIn("timeout", out["13"])
+        self.assertEqual(out["13"]["turn"], -1)
+        self.assertEqual(runner.end(13, {})["timeouts"], 1)
+        runner.unload(13)
+
+    def test_js_tick_mit_budget(self):
+        import json
+        source = "import time\nfrom snake_arena import Bot\nclass Late(Bot):\n    def on_tick(self, s):\n        time.sleep(0.05)\n        return 'left'\n"
+        runner.load_bot(14, source, "late")
+        st = make_state(["....."], [(0, 0, sa.RIGHT, None)])
+        out = json.loads(runner.js_tick(json.dumps(st.raw), "[14]", 15))
+        self.assertTrue(out["14"]["timeout"])
+        out = json.loads(runner.js_tick(json.dumps(st.raw), "[14]"))
+        self.assertEqual(out["14"]["turn"], -1)
+        runner.unload(14)
 
 
 if __name__ == "__main__":

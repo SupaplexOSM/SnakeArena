@@ -9,7 +9,7 @@ const games = Number(process.argv[2] ?? 6);
 const ais = (process.argv[3] ?? 'claudopus,wanderer,hugger').split(',');
 
 const py = new PythonProcess();
-const score = new Map<string, { win: number; n: number; ms: number; errors: number }>();
+const score = new Map<string, { win: number; n: number; ms: number; maxMs: number; errors: number; timeouts: number }>();
 const t0 = Date.now();
 for (let g = 0; g < games; g++) {
   const order = [...ais].sort(() => Math.random() - 0.5);
@@ -17,11 +17,13 @@ for (let g = 0; g < games; g++) {
   for (const p of res.placements) {
     const ai = order[p.id]!;
     const bot = res.bots[p.id]!;
-    const e = score.get(ai) ?? { win: 0, n: 0, ms: 0, errors: 0 };
+    const e = score.get(ai) ?? { win: 0, n: 0, ms: 0, maxMs: 0, errors: 0, timeouts: 0 };
     e.win += p.winPercent;
     e.n++;
     e.ms += bot.avgMs;
     e.errors += bot.errors;
+    e.timeouts += bot.timeouts;
+    e.maxMs = Math.max(e.maxMs, bot.maxMs);
     score.set(ai, e);
     if (bot.lastError) console.log(`  ${ai}: ${bot.lastError}`);
   }
@@ -30,5 +32,5 @@ for (let g = 0; g < games; g++) {
 await py.close();
 console.log(`\n${games} Spiele in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 for (const [ai, e] of [...score].sort((a, b) => b[1].win / b[1].n - a[1].win / a[1].n)) {
-  console.log(`${ai.padEnd(12)} Ø ${(e.win / e.n).toFixed(1)} %   Ø ${(e.ms / e.n).toFixed(2)} ms/Tick   Fehler ${e.errors}`);
+  console.log(`${ai.padEnd(12)} Ø ${(e.win / e.n).toFixed(1)} %   Ø ${(e.ms / e.n).toFixed(2)} ms/Tick   max ${e.maxMs.toFixed(1)} ms   Timeouts ${e.timeouts}   Fehler ${e.errors}`);
 }

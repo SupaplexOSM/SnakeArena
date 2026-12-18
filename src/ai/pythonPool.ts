@@ -7,6 +7,8 @@ class WorkerClient {
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   readonly handles = new Set<number>();
   dead = false;
+  /** Rechnet noch an einem Tick-Auftrag. */
+  busy = false;
   ready: Promise<unknown>;
 
   constructor(indexURL: string) {
@@ -62,9 +64,9 @@ export interface LoadResult {
 }
 
 /**
- * Pool aus Pyodide-Workern. KIs werden reihum verteilt; jeder Worker rechnet seine KIs,
- * die Worker arbeiten parallel. Hängt ein Worker länger als `hangTimeoutMs`, wird er beendet
- * und seine KIs fahren ab dann geradeaus.
+ * Pool aus Pyodide-Workern. KIs werden reihum verteilt; jeder Worker rechnet seine KIs
+ * nacheinander, die Worker arbeiten parallel. Hängt ein Worker länger als `hangTimeoutMs`, wird er
+ * beendet und seine KIs fahren ab dann geradeaus.
  */
 export class PythonPool {
   private workers: WorkerClient[] = [];
@@ -72,6 +74,8 @@ export class PythonPool {
   private nextHandle = 1;
   private readonly indexURL = new URL(`${import.meta.env.BASE_URL}pyodide/`, location.href).href;
   hangTimeoutMs = 4000;
+  /** Zähler für die Reihenfolge der KIs innerhalb eines Workers (rotiert jeden Tick). */
+  private tickNo = 0;
 
   /** Stellt sicher, dass mindestens `n` funktionierende Worker bereitstehen. */
   async ensureWorkers(n: number): Promise<void> {
@@ -89,11 +93,17 @@ export class PythonPool {
     if (alive.length === 0) throw new Error('Keine Python-Worker verfügbar');
     const worker = alive.reduce((a, b) => (b.handles.size < a.handles.size ? b : a));
     const handle = this.nextHandle++;
-    const result = await worker.request<LoadResult>({ type: 'load', handle, source, name });
-    if (result.ok) {
-      worker.handles.add(handle);
-      this.byHandle.set(handle, worker);
+    // Sofort eintragen: Werden mehrere KIs gleichzeitig geladen, verteilen sie sich so auf die Worker
+    worker.handles.add(handle);
+    let result: LoadResult;
+    try {
+      result = await worker.request<LoadResult>({ type: 'load', handle, source, name });
+    } catch (err) {
+      worker.handles.delete(handle);
+      throw err;
     }
+    if (result.ok) this.byHandle.set(handle, worker);
+    else worker.handles.delete(handle);
     return { handle, result };
   }
 
@@ -103,31 +113,51 @@ export class PythonPool {
     return w.request<LoadResult>({ type: 'start', handle, me, info: infoJson });
   }
 
+  /** Größte Zahl der `handles` auf einem Worker – so viele KIs rechnen nacheinander. */
+  maxPerWorker(handles: number[]): number {
+    const count = new Map<WorkerClient, number>();
+    for (const h of handles) {
+      const w = this.byHandle.get(h);
+      if (w && !w.dead) count.set(w, (count.get(w) ?? 0) + 1);
+    }
+    return Math.max(1, ...count.values());
+  }
+
   /**
-   * Aktionen für alle `handles`. Fehlende Antworten (Fehler, hängender Worker) fehlen im Ergebnis.
+   * Aktionen für alle `handles` mit Zeitbudget `budgetMs` pro KI. Fehlende Antworten (Fehler,
+   * hängender Worker) fehlen im Ergebnis. Ein Worker, der den vorigen Tick noch rechnet, bekommt
+   * keinen neuen Auftrag – seine KIs fehlen in diesem Tick, statt dass sich Verspätungen aufstauen.
+   * Die Reihenfolge der KIs eines Workers rotiert, damit keine dauerhaft hinten steht.
    * `onPart` erhält die Antworten jedes Workers, sobald sie da sind (vor dem Gesamtergebnis).
    */
   async tick(
     stateJson: string,
     handles: number[],
+    budgetMs?: number,
     onPart?: (part: Record<string, RawActionResult>) => void,
   ): Promise<Record<string, RawActionResult>> {
     const groups = new Map<WorkerClient, number[]>();
     for (const h of handles) {
       const w = this.byHandle.get(h);
-      if (!w || w.dead) continue;
+      if (!w || w.dead || w.busy) continue;
       const list = groups.get(w);
       if (list) list.push(h);
       else groups.set(w, [h]);
     }
+    const shift = this.tickNo++;
     const parts = await Promise.all(
-      [...groups].map(async ([w, hs]) => {
+      [...groups].map(async ([w, list]) => {
+        const r = shift % list.length;
+        const hs = [...list.slice(r), ...list.slice(0, r)];
         let part: Record<string, RawActionResult>;
+        w.busy = true;
         try {
-          part = await w.request<Record<string, RawActionResult>>({ type: 'tick', state: stateJson, handles: hs }, this.hangTimeoutMs);
+          part = await w.request<Record<string, RawActionResult>>({ type: 'tick', state: stateJson, handles: hs, budgetMs }, this.hangTimeoutMs);
         } catch (err) {
           w.fail(err instanceof Error ? err : new Error(String(err)));
           part = Object.fromEntries(hs.map((h) => [String(h), { turn: 0, shoot: false, ms: 0, error: 'KI reagiert nicht (Worker beendet)' }]));
+        } finally {
+          w.busy = false;
         }
         onPart?.(part);
         return part;
@@ -136,7 +166,14 @@ export class PythonPool {
     return Object.assign({}, ...parts);
   }
 
-  async end(handle: number, resultJson: string): Promise<{ errors?: number; last_error?: string | null; avg_ms?: number }> {
+  async end(handle: number, resultJson: string): Promise<{
+    errors?: number;
+    last_error?: string | null;
+    avg_ms?: number;
+    max_ms?: number;
+    moves?: number;
+    avg_budget_ms?: number | null;
+  }> {
     const w = this.byHandle.get(handle);
     if (!w || w.dead) return {};
     try {

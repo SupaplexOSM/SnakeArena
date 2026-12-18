@@ -50,7 +50,6 @@ export type SessionEvents = {
   closed: [string];
 };
 
-const AI_WAIT_MS = 1000;
 const MAX_SNAKES = 16;
 
 let slotCounter = 0;
@@ -348,7 +347,7 @@ export class HostSession extends Emitter<SessionEvents> {
     this.clock?.stop();
     this.clock = new TickClock(
       state.config.tickMs,
-      () => !driver || driver.ready || performance.now() - driver.requestedAt >= AI_WAIT_MS,
+      () => !driver || driver.canTick,
       () => this.tickNow(),
       typeof Worker !== 'undefined' ? workerTimers() : undefined,
     );

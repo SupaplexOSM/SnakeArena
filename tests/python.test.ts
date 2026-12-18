@@ -61,6 +61,10 @@ describe('Headless-Spiele mit allen KIs', () => {
       for (const bot of res.bots) {
         expect(bot.errors, `${bot.aiId}: ${bot.lastError}`).toBe(0);
         expect(bot.avgMs).toBeLessThan(40);
+        // Budget nach Formel: 6 KIs bei 85 ms => Minimum 10 ms, steigt, wenn KIs ausscheiden
+        expect(bot.avgBudgetMs).toBeGreaterThanOrEqual(10);
+        expect(bot.avgBudgetMs).toBeLessThanOrEqual(50);
+        expect(bot.moves).toBeGreaterThan(0);
       }
       expect(res.actions).toHaveLength(res.state.tick);
     }

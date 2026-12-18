@@ -60,8 +60,6 @@ export function playScreen(opts: PlayOptions): Screen {
     let inputs: KeyboardInput[] = [];
     let driver: AiDriver | null = null;
     let clock: TickClock | null = null;
-    /** Längstes Warten auf KI-Antworten, bevor ein Tick ohne sie läuft. */
-    const AI_WAIT_MS = 1000;
     let gameToken = 0;
     let closed = false;
     let phase: Phase = 'loading';
@@ -143,7 +141,8 @@ export function playScreen(opts: PlayOptions): Screen {
       driver.request(state);
       clock = new TickClock(
         state.config.tickMs,
-        () => !driver || driver.ready || performance.now() - driver.requestedAt >= AI_WAIT_MS,
+        // Höchstens bis zum Ende des KI-Zeitbudgets warten, dann fehlende Antworten = geradeaus
+        () => !driver || driver.canTick,
         () => {
           if (phase === 'running') doTick();
         },
