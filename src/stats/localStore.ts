@@ -1,4 +1,4 @@
-import { addGame, emptyAggregate, type AggregateFile } from './aggregate';
+import { addGame, emptyAggregate, normalizeAggregate, type AggregateFile } from './aggregate';
 import { clearLocalReplays, saveLocalReplay } from './replayStore';
 import type { GameRecord, Replay, ReplayIndexEntry } from './types';
 
@@ -19,7 +19,10 @@ function read(): LocalStats {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as LocalStats;
-      if (parsed.aggregate?.version === 1) return parsed;
+      if (parsed.aggregate?.version === 1) {
+        normalizeAggregate(parsed.aggregate);
+        return parsed;
+      }
     }
   } catch {
     // Speicher nicht verfügbar oder beschädigt
@@ -78,6 +81,7 @@ export function importLocalStats(json: string): void {
   if (parsed?.aggregate?.version !== 1 || !Array.isArray(parsed.recent)) {
     throw new Error('Keine gültige Snake-Arena-Statistik');
   }
+  normalizeAggregate(parsed.aggregate);
   if (!write(parsed)) throw new Error('Speichern im Browser nicht möglich');
 }
 
@@ -110,7 +114,7 @@ export async function loadGlobalData(): Promise<GlobalData | null> {
     fetchJson<GlobalData['runs']>('runs.json'),
   ]);
   if (!aggregate) return null;
-  return { aggregate, recent: recent ?? [], replays: replays ?? [], runs: runs ?? [] };
+  return { aggregate: normalizeAggregate(aggregate), recent: recent ?? [], replays: replays ?? [], runs: runs ?? [] };
 }
 
 export async function loadReplayFile<T>(id: string): Promise<T | null> {

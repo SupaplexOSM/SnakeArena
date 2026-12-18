@@ -67,6 +67,20 @@ export function emptyAggregate(): AggregateFile {
   return { version: 1, updated: new Date(0).toISOString(), totalGames: 0, totalTicks: 0, ais: {} };
 }
 
+/**
+ * Bringt gespeicherte Statistik auf den aktuellen Stand (verändert `agg`): Ältere Daten nannten
+ * Items noch „extras“ und kennen neuere Item-Typen nicht.
+ */
+export function normalizeAggregate(agg: AggregateFile): AggregateFile {
+  for (const s of Object.values(agg.ais ?? {})) {
+    const legacy = s as AiStats & { extras?: Partial<Record<ItemType, number>> };
+    const old = legacy.items ?? legacy.extras ?? {};
+    s.items = Object.fromEntries(ITEM_TYPES.map((t) => [t, old[t] ?? 0])) as Record<ItemType, number>;
+    delete legacy.extras;
+  }
+  return agg;
+}
+
 function emptyAi(id: string, name: string): AiStats {
   return {
     id,

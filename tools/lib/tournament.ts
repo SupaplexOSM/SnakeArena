@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { cpus } from 'node:os';
 import path from 'node:path';
 import { ENGINE_VERSION, Rng, TOURNAMENT_CONFIG, randomSeed, type GameConfig } from '../../src/engine';
-import { addGame, emptyAggregate, ranking, summarize, type AggregateFile } from '../../src/stats/aggregate';
+import { addGame, emptyAggregate, normalizeAggregate, ranking, summarize, type AggregateFile } from '../../src/stats/aggregate';
 import { buildRecord, gameId } from '../../src/stats/record';
 import { createReplay } from '../../src/stats/replay';
 import type { GameRecord, ReplayIndexEntry } from '../../src/stats/types';
@@ -119,7 +119,7 @@ export async function runTournament(opts: TournamentOptions): Promise<RunSummary
   const replayDir = path.join(dataDir, 'replays');
   mkdirSync(replayDir, { recursive: true });
 
-  const agg = readJson<AggregateFile>(path.join(dataDir, 'aggregate.json'), emptyAggregate());
+  const agg = normalizeAggregate(readJson<AggregateFile>(path.join(dataDir, 'aggregate.json'), emptyAggregate()));
   let recent = readJson<GameRecord[]>(path.join(dataDir, 'recent.json'), []);
   let replayIndex = readJson<ReplayIndexEntry[]>(path.join(replayDir, 'index.json'), []);
   const runs = readJson<RunSummary[]>(path.join(dataDir, 'runs.json'), []);
