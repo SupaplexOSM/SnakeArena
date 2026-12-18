@@ -37,15 +37,16 @@ PARAMS = {
     "hard": 0.0085,  # absolute Abbruchgrenze innerhalb einer Suche
     "cap": 4000,  # höchstens so viele Felder pro Gebietssuche (große Felder)
     "opp_weight": 0.25,  # Gewicht des gegnerischen Gebiets (abgezogen), mehrere Gegner
-    "opp_weight_duel": 0.8,
+    "opp_weight_duel": 1.1,
     "hug": 1.2,  # Duell
     "hug_multi": 0.0,  # mehrere Gegner
     "gap_pen": 0.0,
     "contact_parity": 0,  # Kampfphase: eigenes Gebiet über die Paritätsschranke zählen  # Strafe pro einfeldigem Spalt zur Wand neben mir  # Bonus pro belegtem Nachbarfeld (platzsparend fahren)
     "headon": 4000.0,  # Strafe: Gegnerkopf kann auf dasselbe Feld
-    "headon_shield": 5000.0,
+    "headon_shield": 20000.0,  # Schild-Gegner überlebt den Zusammenstoß: praktisch tödlich
     "heavy_threat": 600.0,  # Gegner mit Heavy könnte mich im nächsten Tick treffen
-    "heavy_lane": 150.0,  # in der Flugbahn eines Heavy-Projektils (weiter weg)
+    "heavy_lane": 150.0,
+    "heavy_now": 3000.0,  # Gegner mit Heavy kann in diesem Tick feuern und mich sicher treffen  # in der Flugbahn eines Heavy-Projektils (weiter weg)
     "nitro_start": 20.0,  # Kosten Nitro einschalten
     "nitro_keep": 4.0,
     "shot_cost": 2.0,
@@ -59,6 +60,9 @@ PARAMS = {
     "ex_rapid": 22.0,
     "eg_budget": 0.006,  # Rechenzeit pro Tick für den Füll-Planer
     "small_space": 25,  # darunter: Raum ist kritisch
+    "doom_n": 4,  # erreichbarer Raum darunter (ohne Schuss) gilt als sicherer Tod
+    "doom": 3000.0,  # Strafe je fehlendem Feld (über der Frontal-Strafe)
+    "doom_shot": 1,  # ein eigener Schuss startet die Nachladezeit neu (Schussreserve)
     "debug": 0,
     "tscale": 1.0,  # nur fürs Testlabor: Zeitbudget skalieren
     "prof": "",  # nur fürs Testlabor: Pfad für cProfile-Ausgabe
@@ -82,8 +86,14 @@ PARAMS = {
     "breach_factor": 1.1,  # Durchbruch, wenn Zielwert > eigener Bereich * Faktor + Zuschlag
     "breach_margin": 15,
     "breach_switch": 1.3,
+    "breach_keep": 0,
+    "breach_reval": 0,  # 1 = streng (schadet im 4er-Spiel), 2 = Ziel neu bewerten (ungetestet)
+    "side_exit": 1,  # (4er: 76,1 % vs 75,2 % ohne) Durchbruch mit seitlichem Ausgang neben einer zerstörten Lage
+    "pocket_alt": 1,  # Füll-Planer: kleine Sackgassen nicht vorzeitig befahren
+    "plan_sort": 1,  # Füll-Planer: erste Schritte nach Raumgröße ordnen  # laufender Durchbruch bleibt, solange Zielwert > eigener Bereich + dies
     "exit_eff": 0.85,
     "rv_gamma": 0.7,
+    "rv_need": 2,  # Zielbereich braucht mindestens Nachladezeit + so viele Felder für den Blick dahinter
     "occ_mult": 1.3,
     "opp_level": 0,  # Startebene der Gegner in der 1-Zug-Bewertung (0 = sie ziehen zuerst)
     "nitro_vor": 0,  # Gebietssuche: Gegner mit Nitro schaffen zwei Felder pro Ebene
@@ -93,6 +103,7 @@ PARAMS = {
     "exit_margin": 10,
     "exit_scan": 1500,
     "exit_every": 5,
+    "exit_fresh": 60,  # Füllweg kürzer: Ausbruchsuche in jedem Tick
 }
 
 DX = (0, 1, 0, -1)
@@ -356,10 +367,27 @@ class Snakoplex(Bot):
             self.marks.append((name, time.perf_counter()))
 
     def panic(self, state):
+        """
+        Notfall (keine Kandidaten oder Fehler): befahrbares Feld mit dem meisten Platz; ein Feld, auf das
+        auch ein ungeschützter Gegnerkopf kann, ist besser als Wand/Spur. Sonst geradeaus schießen.
+        """
         me = state.me
+        best = None
+        best_v = -1
+        heads = {(o.x, o.y) for o in state.opponents}
         for turn in (0, -1, 1):
-            if state.can_enter(*me.next_head(turn)):
-                return Action(turn)
+            p = me.next_head(turn)
+            if p in heads or not state.can_enter(*p):
+                continue
+            try:
+                v = state.flood_fill(p, limit=40)
+            except Exception:
+                v = 0
+            if v > best_v:
+                best_v = v
+                best = turn
+        if best is not None:
+            return Action(best)
         return Action(0, shoot=True)
 
     def decide(self, state):
@@ -379,6 +407,7 @@ class Snakoplex(Bot):
         self.free_now = None
         self._rv = {}
         self.cur_opps = opps
+        self.cur_me = me
         self.cur_cells = cells
         opp_heads = [o.y * w + o.x for o in opps]
         heads_enemy = set(opp_heads)
@@ -554,7 +583,24 @@ class Snakoplex(Bot):
             if res[3] == 2 and scored:
                 break
             terr = self.terr_score(res, pend, n_opp)
-            extra = self.side_score(c, f, res, head1, head2, heavy_zone2, heavy_lane, my_shield, forced, me, item_bits)
+            doom = 0.0
+            dn = P["doom_n"]
+            if res[0][0] < dn:
+                # Tasche, die ich verlassen muss, bevor ein Schuss bereit ist = sicherer Tod: schlechter
+                # als jedes (nur mögliche) Frontalrisiko mit einem ungeschützten Gegner.
+                reach = self.flood_cap(self.expand(1 << pend) & f, f, dn)
+                if reach < dn:
+                    if shoot and not forced and P["doom_shot"]:
+                        # nach diesem Schuss beginnt die Nachladezeit von vorn (Schussreserve)
+                        ready = self.rapid_cd if me.effects.rapid > 1 else self.cooldown
+                    elif me.burst_left == 0:
+                        ready = me.shoot_cooldown - 1
+                    else:
+                        ready = 99
+                    if ready > reach:
+                        doom = P["doom"] * (dn - reach)
+            # (als Teil von ``extra``, damit die 2-Zug-Suche die Strafe behält)
+            extra = self.side_score(c, f, res, head1, head2, heavy_zone2, heavy_lane, my_shield, forced, me, item_bits) - doom
             c.append(terr + extra)
             c.append(res[2] or res[3])
             c.append(f)
@@ -664,6 +710,19 @@ class Snakoplex(Bot):
             nr = (r | expand(r)) & free
             if nr == r:
                 return r
+            r = nr
+
+    def flood_cap(self, start, free, cap):
+        """Größe des Bereichs ab ``start``, höchstens bis ``cap`` gezählt."""
+        r = start & free
+        expand = self.expand
+        while True:
+            n = r.bit_count()
+            if n >= cap:
+                return n
+            nr = (r | expand(r)) & free
+            if nr == r:
+                return n
             r = nr
 
     def free_mask(self, cells):
@@ -1043,6 +1102,12 @@ class Snakoplex(Bot):
         if sp == 2 and path[1] in head2:
             score -= head2[path[1]]
         if not my_shield:
+            pot1 = self.heavy_pot1
+            if pot1:
+                for j in path:
+                    if j in pot1:
+                        score -= pot1[j]
+                        break
             if pend in heavy_zone2:
                 score -= heavy_zone2[pend]
             if pend in heavy_lane:
@@ -1130,6 +1195,8 @@ class Snakoplex(Bot):
         cross1 = set()
         zone2 = {}
         lane = {}
+        pot1 = {}  # Feld -> Strafe: ein jetzt abgefeuerter Heavy durchfliegt es im 1. Tick
+        self.heavy_pot1 = pot1
         P = self.P
         sure = 1e6
         for p in state.projectiles:
@@ -1177,15 +1244,34 @@ class Snakoplex(Bot):
             now = o.burst_left > 0 or o.shoot_cooldown <= 1
             soon = o.burst_left > 0 or o.shoot_cooldown <= 2
             if now:
+                # Schuss in diesem Tick (nach einer Drehung des Gegners): Flugfelder im 1. Tick sind beim
+                # Hineinfahren tödlich, im 2. Tick ist alles daneben tödlich (Annäherungszünder).
+                pen = P["heavy_now"]
                 for t in (-1, 0, 1):
                     d = (o.dir + t) % 4
                     cur = oi
-                    for _ in range(self.pspeed):
-                        j = nb[d][cur]
-                        if j < 0 or cells[j] != 0:
+                    for tk in (1, 2):
+                        hit = False
+                        for _ in range(self.pspeed):
+                            j = nb[d][cur]
+                            if j < 0 or cells[j] == 1:
+                                hit = True
+                                break
+                            if cells[j] >= 2:
+                                if tk == 2:
+                                    for k in nb8[j]:
+                                        zone2[k] = max(zone2.get(k, 0), pen)
+                                hit = True
+                                break
+                            cur = j
+                            if tk == 1:
+                                pot1[j] = max(pot1.get(j, 0), pen)
+                            else:
+                                zone2[j] = max(zone2.get(j, 0), pen)
+                                for k in nb8[j]:
+                                    zone2[k] = max(zone2.get(k, 0), pen)
+                        if hit:
                             break
-                        cross1.add(j) if False else None
-                        cur = j
             if soon:
                 # mögliche nächste Kopfpositionen
                 starts = []
@@ -1353,30 +1439,52 @@ class Snakoplex(Bot):
             return 99
         return max(1, me.shoot_cooldown)
 
+    def wall_exit(self, cells, a, d, kmax, notmine, heads):
+        """
+        Durchbruch ab Feld ``a`` in Richtung ``d``: Anzahl Wandlagen ``k`` und Zielfeld. Ein Ausgang ist
+        ein freies fremdes Feld geradeaus hinter der Wand oder seitlich neben einer zerstörten Lage
+        (dann nach dem Durchschießen abbiegen). Gibt (k, ziel) oder None.
+        """
+        nbd = self.nb[d]
+        s1 = self.nb[(d + 1) % 4]
+        s2 = self.nb[(d + 3) % 4]
+        cur = nbd[a]
+        k = 0
+        side = self.P["side_exit"]
+        while cur >= 0 and cells[cur] >= 2 and cur not in heads and k < kmax:
+            k += 1
+            nxt = nbd[cur]
+            if nxt >= 0 and cells[nxt] == 0:
+                return (k, nxt) if notmine(nxt) else None
+            if side:
+                for x in (s1[cur], s2[cur]):
+                    if x >= 0 and cells[x] == 0 and notmine(x):
+                        return k, x
+            cur = nxt
+        return None
+
     def scan_breaches(self, cells, lab, mine, kmax, mymask):
         """Alle geraden Durchbrüche: freies Feld a in meinem Bereich, dahinter k Spurfelder, dann fremder Bereich."""
         nb = self.nb
         out = []
         heads = self.heads_all
         border = mymask & self.expand(self.occ_mask)
+
+        def notmine(x):
+            return not (mymask >> x) & 1
+
         while border:
             low = border & -border
             a = low.bit_length() - 1
             border ^= low
             for d in range(4):
-                nbd = nb[d]
-                b = nbd[a]
+                b = nb[d][a]
                 if b < 0 or cells[b] < 2:
                     continue
-                k = 0
-                cur = b
-                while cur >= 0 and cells[cur] >= 2 and k <= kmax and cur not in heads:
-                    k += 1
-                    cur = nbd[cur]
-                if cur < 0 or k > kmax or cells[cur] != 0:
+                ex = self.wall_exit(cells, a, d, kmax, notmine, heads)
+                if ex is None:
                     continue
-                if (mymask >> cur) & 1:
-                    continue
+                k, cur = ex
                 back = nb[(d + 2) % 4]
                 r = 0
                 c = back[a]
@@ -1404,6 +1512,13 @@ class Snakoplex(Bot):
 
         v = base(t)
         gamma = P["rv_gamma"]
+        # Der Bereich dahinter zählt nur, wenn ich im Zielbereich lange genug überlebe, um nachzuladen
+        # (sonst sitze ich nach dem Durchbruch in einer winzigen Tasche vor der nächsten Wand).
+        me = self.cur_me
+        if gamma > 0 and me.effects.triple <= 2:
+            need = (self.rapid_cd if me.effects.rapid > 2 else self.cooldown) + P["rv_need"]
+            if reg.masks[t].bit_count() < need:
+                gamma = 0
         if gamma > 0:
             m = reg.masks[t]
             ring = self.expand(self.expand(m)) & reg.free & ~m
@@ -1480,7 +1595,11 @@ class Snakoplex(Bot):
         best = None
         best_val = own_val * P["breach_factor"] + P["breach_margin"]
         self.mymask = mymask
+        valid = {}  # (a, d) -> Wert aller aktuell gültigen Durchbrüche
+        lim = self.hard - 0.0025
         for a, d, k, tc, r in self.breach_list:
+            if time.perf_counter() > lim:
+                break  # Zeitgrenze: lieber unvollständig als zu spät
             if not (mymask >> a) & 1:
                 continue
             t = lab[tc]
@@ -1490,16 +1609,31 @@ class Snakoplex(Bot):
             if rmin < 0:
                 continue
             v = self.region_value(reg, t, mine, occ) - 2 * k
+            valid[(a, d)] = v
+            if P["debug"] >= 2:
+                import sys
+                print("  breach cand a=%d d=%d k=%d t=%d size=%d v=%.0f own=%.0f need>%.0f" % (a, d, k, t, reg.masks[t].bit_count(), v, own_val, best_val), file=sys.stderr)
             if v > best_val:
                 best_val = v
                 best = (a, d, k, t, rmin, r)
         cur = self.breach
         if cur is not None:
             # laufenden Durchbruch beibehalten, wenn noch gültig (Hysterese)
+            # nur solange er gültig ist und noch mehr Platz verspricht als der eigene Bereich
             a, d, k, t, rmin, r = cur
-            still = [b for b in self.breach_list if b[0] == a and b[1] == d]
-            if not still:
+            v = valid.get((a, d))
+            if P["breach_reval"] == 1:
+                if v is None or v < own_val + P["breach_keep"]:
+                    cur = None
+            elif not [b for b in self.breach_list if b[0] == a and b[1] == d]:
                 cur = None
+            elif P["breach_reval"] == 2:
+                # Ziel neu bewerten (Kopf darf schon auf a stehen): lohnt er sich nicht mehr, abbrechen
+                ex = self.wall_exit(cells, a, d, 6, lambda x: lab[x] >= 0 and lab[x] not in mine, self.heads_all)
+                if ex is not None:
+                    v2 = self.region_value(reg, lab[ex[1]], mine, occ) - 2 * ex[0]
+                    if v2 < own_val + P["breach_keep"]:
+                        cur = None
         if best is not None and (cur is None or best_val > P["breach_switch"] * self._breach_val):
             cur = best
             self._breach_val = best_val
@@ -1515,14 +1649,19 @@ class Snakoplex(Bot):
         h = self.head
         c = self.nb[d][a]
         inside = False
+        depth = 0
         for _ in range(k + 1):
             if c < 0:
                 break
+            depth += 1
             if c == h:
                 inside = True
                 break
             c = self.nb[d][c]
         if not inside:
+            return None
+        if depth >= k:
+            self.breach = None  # alle Lagen durchschossen: Ausgang (geradeaus oder seitlich) ist frei
             return None
         if me.dir != d:
             self.breach = None
@@ -1543,14 +1682,12 @@ class Snakoplex(Bot):
         nb = self.nb
         a, d, k, t, rmin, rmax = br
         # Wand neu vermessen (sie kann sich verändert haben)
-        c = nb[d][a]
-        kk = 0
-        while c >= 0 and cells[c] >= 2 and kk <= 6:
-            kk += 1
-            c = nb[d][c]
-        if kk == 0 or c < 0 or cells[c] != 0 or kk > 6:
+        heads = {s_.y * self.w + s_.x for s_ in state.snakes if s_.alive}
+        ex = self.wall_exit(cells, a, d, 6, lambda x: lab[x] < 0 or lab[x] not in mine, heads)
+        if ex is None:
             self.breach = None
             return None
+        kk = ex[0]
         if kk != k:
             k = kk
             self.breach = br = (a, d, k, t, rmin, rmax)
@@ -1685,7 +1822,8 @@ class Snakoplex(Bot):
         Felder + nutzbarer Platz im Zielbereich. Gibt (index, richtung, lagen, ziel, anlauf) oder None.
         """
         P = self.P
-        if state.tick - self.exit_tick < P["exit_every"]:
+        # Zwischenspeicher nur bei langen Füllwegen (kurzer Weg = Notlage: jedes Mal neu suchen)
+        if state.tick - self.exit_tick < P["exit_every"] and len(plan) > P["exit_fresh"]:
             ex = self.exit
             if ex is None:
                 return None
@@ -1712,6 +1850,10 @@ class Snakoplex(Bot):
         fx = me.effects
         triple, rapid, heavy = fx.triple > 2, fx.rapid > 2, fx.heavy > 2
         eff = P["exit_eff"]
+
+        def notmine(x):
+            return lab[x] >= 0 and lab[x] not in mine
+
         best_val = len(plan) + P["exit_margin"]
         best = None
         L = min(len(plan), P["exit_scan"])
@@ -1736,17 +1878,13 @@ class Snakoplex(Bot):
             for d in range(4):
                 if d == (arrive + 2) % 4:
                     continue
-                nbd = nb[d]
-                b = nbd[p]
+                b = nb[d][p]
                 if b < 0 or cells[b] < 2:
                     continue
-                k = 0
-                cur = b
-                while cur >= 0 and cells[cur] >= 2 and k <= 4 and cur not in heads:
-                    k += 1
-                    cur = nbd[cur]
-                if cur < 0 or k > 4 or cells[cur] != 0:
+                ex = self.wall_exit(cells, p, d, 4, notmine, heads)
+                if ex is None:
                     continue
+                k, cur = ex
                 t = lab[cur]
                 if t < 0 or t in mine:
                     continue
@@ -1785,17 +1923,26 @@ class Snakoplex(Bot):
         return th
 
     def build_plan(self, cells, h, deadline):
+        if self.P["debug"] >= 2:
+            import sys
+            print("  build_plan h=%d nbrs %s" % (h, [(f, cells[f]) for f in self.nbrs[h]]), file=sys.stderr)
         best = [h]
         used0 = bytearray(self.n)
-        for f in self.nbrs[h]:
-            if cells[f] != 0:
-                continue
+        # Erste Schritte nach Größe ihres Raums ordnen: läuft die Zeit ab, ist der beste schon geprüft
+        firsts = [f for f in self.nbrs[h] if cells[f] == 0]
+        if len(firsts) > 1 and self.P["plan_sort"]:
+            free = (self.free_now if self.free_now is not None else self.free_mask(cells)) & ~(1 << h)
+            firsts.sort(key=lambda f: -self.flood(1 << f, free).bit_count())
+        for f in firsts:
             used = bytearray(used0)
             used[h] = 1
             used[f] = 1
             path = [h, f]
             self._extend(cells, path, used, deadline)
             path = self._improve(cells, path, used, deadline, 3)
+            if self.P["debug"] >= 2:
+                import sys
+                print("  plan f=%d len %d t=%.2fms" % (f, len(path), (time.perf_counter() - self.t0) * 1000), file=sys.stderr)
             if len(path) > len(best):
                 best = path
                 self.plan_used = used
@@ -1832,6 +1979,7 @@ class Snakoplex(Bot):
                 for k in nbrs[j]:
                     if not used[k] and cells[k] == 0:
                         deg += 1
+                raw = deg
                 if deg == 0:
                     deg = 9
                 elif threat[j]:
@@ -1839,12 +1987,57 @@ class Snakoplex(Bot):
                 if deg < best_deg:
                     best_deg = deg
                     best = j
+                    best_raw = raw
             if best < 0:
                 return grew
+            if best_raw == 1 and self.P["pocket_alt"]:
+                # Einfahrt in einen Korridor: führt er in eine kleine Sackgasse, während es
+                # anderswo weitergeht? Dann zuerst den größeren Teil nehmen (Sackgasse nie vorzeitig).
+                alt = self._pocket_alt(cells, cur, best, used)
+                if alt >= 0:
+                    best = alt
             used[best] = 1
             path.append(best)
             cur = best
             grew = True
+
+    def _pocket_alt(self, cells, cur, best, used, cap=64):
+        """
+        Ist ``best`` der Eingang zu einer abgeschlossenen Tasche (< cap Felder), die die anderen freien
+        Nachbarn von ``cur`` nicht erreicht? Dann den Nachbarn mit dem größeren Raum zurückgeben, sonst -1.
+        """
+        nbrs = self.nbrs
+        others = [j for j in nbrs[cur] if j != best and not used[j] and cells[j] == 0]
+        if not others:
+            return -1
+        seen = {best}
+        stack = [best]
+        while stack:
+            c = stack.pop()
+            for k in nbrs[c]:
+                if k not in seen and not used[k] and cells[k] == 0 and k != cur:
+                    if k in others:
+                        return -1  # gleicher Raum, keine Tasche
+                    seen.add(k)
+                    if len(seen) >= cap:
+                        return -1
+                    stack.append(k)
+        size = len(seen)
+        alt = -1
+        alt_size = size
+        for o in others:
+            s2 = {o}
+            st = [o]
+            while st and len(s2) <= alt_size:
+                c = st.pop()
+                for k in nbrs[c]:
+                    if k not in s2 and not used[k] and cells[k] == 0 and k != cur:
+                        s2.add(k)
+                        st.append(k)
+            if len(s2) > alt_size:
+                alt = o
+                alt_size = len(s2)
+        return alt
 
     def _improve(self, cells, path, used, deadline, rounds):
         nb = self.nb
@@ -1878,3 +2071,24 @@ class Snakoplex(Bot):
                 changed = True
             path = out
         return path
+
+# ---------------------------------------------------------------- Changelog sx_safe (Sicherheit/Selbstrettung)
+# - heavy_threats: gegnerischer Heavy, der in DIESEM Tick abgefeuert werden kann (inkl. Drehung), markiert
+#   Flugfelder Tick 1 (heavy_pot1, Strafe pro Pfadfeld) und 3x3-Zone Tick 2 (zone2), Gewicht "heavy_now".
+# - _extend/_pocket_alt: Füll-Planer fährt nicht vorzeitig in kleine Sackgassen (Warnsdorff-Fehler).
+# - build_plan: erste Schritte nach Raumgröße sortiert (bei Zeitnot wurde sonst ein beliebiger genommen).
+# - region_value: Blick hinter den Zielbereich nur, wenn dieser >= Nachladezeit + rv_need Felder hat.
+# - exit_scan: Zwischenspeicher nur bei langen Füllwegen (exit_fresh), sonst jeden Tick neu suchen.
+# - wall_exit: gemeinsamer Durchbruch-Test inkl. seitlicher Ausgänge (side_exit, Standard an).
+# - breach_move: Neubewertung laufender Durchbrüche (breach_reval; Modus 1 schadete 4er, Standard aus).
+# - decide: "doom"-Strafe für winzige Taschen ohne Schuss (im extra-Teil, bleibt in der 2-Zug-Suche);
+#   Frontalrisiko mit ungeschütztem Gegner wird so einem sicheren Tod vorgezogen.
+# - headon_shield 5000 -> 20000 (Schild-Gegner = praktisch tödlich).
+# - panic: befahrbares Feld mit dem meisten Platz statt erstes befahrbares.
+# - breach_move: Zeitgrenze für die Zielbewertung (keine Züge über 10 ms durch viele Flutfüllungen).
+# - opp_weight_duel 0.8 -> 1.1: im Duell zählt der Raumverlust des Gegners stärker (offensiver);
+#   1.5 war bei festen Startpositionen deutlich schwächer.
+# - decide/doom: ein Schuss in eine Tasche zählt die neu beginnende Nachladezeit (Schussreserve):
+#   kein Schuss, nach dem ich vor dem nächsten Schuss in der Tasche sterbe; begrenzte Flutfüllung.
+#   Verworfen: Blick hinter kleine Zwischenräume mit Warten im eigenen Bereich (mehr Eigentode,
+#   Rechenzeitspitzen), Todesfallen-Prüfung bis 20 Felder (neutral).
