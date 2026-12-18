@@ -428,7 +428,7 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         h(
           'thead',
           {},
-          h('tr', {}, h('th', {}, '#'), h('th', {}, 'Name'), h('th', {}, 'Spiele'), h('th', {}, 'Platzquote'), h('th', {}, 'Siegquote'), h('th', {}, 'Überlebenszeit'), h('th', { title: 'Mittlere Rechenzeit pro Zug' }, 'Ø Rechenzeit')),
+          h('tr', {}, h('th', {}, '#'), h('th', {}, 'Name'), h('th', {}, 'Spiele'), h('th', {}, 'Platzquote'), h('th', {}, 'Siegquote'), h('th', {}, 'Überlebenszeit')),
         ),
         h(
           'tbody',
@@ -467,11 +467,6 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
                 { title: `Ø ${formatTime(m.avgSurvivedTicks * (TOURNAMENT_CONFIG.tickMs ?? 85))} min (${Math.round(m.avgSurvivedTicks)} Ticks) überlebt` },
                 pct(m.avgSurvivedFraction * 100),
               ),
-              h(
-                'td',
-                { title: computeTitle(m) },
-                isHumanId(s.id) ? '–' : `${fmt(m.avgMs, 2)} ms`,
-              ),
             );
           }),
         ),
@@ -491,12 +486,6 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
         statTile('Platzquote', pct(m.avgWinPercent, 1)),
         statTile('Siegquote', pct(m.winRate * 100, 1), `${s.wins.toLocaleString('de-DE')} Siege`),
         statTile('Überlebenszeit', pct(m.avgSurvivedFraction * 100, 1), 'der Spielzeit'),
-      );
-
-      const survivalNote = h(
-        'p',
-        { class: 'stats-note big' },
-        `${aiName(s.id, s.name)} hat im Mittel ${formatTime(m.avgSurvivedTicks * tickMs)} min (${Math.round(m.avgSurvivedTicks)} Ticks) überlebt.`,
       );
 
       const histogram = columnChart(
@@ -668,24 +657,34 @@ export function statsScreen(opts: StatsOptions = {}): Screen {
           : '';
 
       const human = isHumanId(s.id);
-      const tech = human
-        ? null
-        : h(
-        'p',
-        { class: 'stats-note' },
-        `Rechenzeit Ø ${fmt(m.avgMs, 2)} ms/Zug${m.budgetShare !== null ? ` (${pct(m.budgetShare * 100)} des Zeitbudgets)` : ''} · ${(s.timeouts ?? 0).toLocaleString('de-DE')} Timeouts insgesamt (${fmt(m.timeoutsPerGame, 2)} pro Spiel) · ${s.errors.toLocaleString('de-DE')} Fehler insgesamt (${fmt(m.errorsPerGame, 2)} pro Spiel) · ${versions} Version${versions === 1 ? '' : 'en'}` +
-          (def?.author ? ` · Autor: ${def.author}` : ''),
-          );
+      const fact = (label: string, value: string, sub?: string, title?: string) =>
+        h('div', { class: 'fact', title }, h('dt', {}, label), h('dd', {}, value, sub ? h('small', {}, ` ${sub}`) : null));
+      const facts = h(
+        'dl',
+        { class: 'stat-facts' },
+        fact('Überlebt', `${formatTime(m.avgSurvivedTicks * tickMs)} min`, `im Mittel (${Math.round(m.avgSurvivedTicks).toLocaleString('de-DE')} Ticks)`),
+        human
+          ? null
+          : fact(
+              'Rechenzeit',
+              `${fmt(m.avgMs, 2)} ms/Zug`,
+              `im Mittel${m.budgetShare !== null ? ` (${pct(m.budgetShare * 100)} des Zeitbudgets)` : ''}`,
+              computeTitle(m),
+            ),
+        human ? null : fact('Timeouts', (s.timeouts ?? 0).toLocaleString('de-DE'), `(${fmt(m.timeoutsPerGame, 2)} pro Spiel)`),
+        human ? null : fact('Fehler', s.errors.toLocaleString('de-DE'), `(${fmt(m.errorsPerGame, 2)} pro Spiel)`),
+        human || !versions ? null : fact('Versionen', versions.toLocaleString('de-DE')),
+        def?.author ? fact('Autor', def.author) : null,
+      );
 
       return h(
         'div',
         { class: 'stats-detail-inner' },
         h('h2', { class: 'panel-title' }, aiName(s.id, s.name)),
         tiles,
-        survivalNote,
+        facts,
         h('div', { class: 'chart-grid' }, histogram, placements, causes, perGame, trend, versusTable),
         h('div', { class: 'stats-tools' }, h('button', { class: 'seg-btn', onclick: showGames }, `Spiele von ${aiName(s.id, s.name)} anzeigen`)),
-        tech,
       );
     }
 
